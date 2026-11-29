@@ -567,6 +567,7 @@ export default {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
   cursor: grab;
   user-select: none;
@@ -581,6 +582,8 @@ export default {
 }
 
 .window-title {
+  flex: 1;
+  min-width: 0;
   font-weight: 600;
   font-size: var(--fontsize-sx);
   color: var(--text-primary);
@@ -718,7 +721,7 @@ export default {
 }
 
 .window-title.projects-window-title {
-  flex-shrink: 0;
+  flex: 0 0 auto;
   margin-right: 6px;
 }
 

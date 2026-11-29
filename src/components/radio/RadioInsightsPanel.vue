@@ -1,22 +1,16 @@
 <template>
-  <BaseModal
-    :model-value="modelValue"
-    title="Suas músicas"
-    size="xl"
-    @update:model-value="$emit('update:modelValue', $event)"
-  >
-    <!-- Header customizado com ícone e subtítulo -->
-    <template #title>
+  <section class="insights-view">
+    <header class="insights-view-header">
       <div class="insights-modal-header">
         <div class="header-icon-badge" aria-hidden="true">
           <font-awesome-icon icon="chart-simple" />
         </div>
         <div class="header-text-group">
-          <h3 class="header-title">Estatísticas &amp; Suas Músicas</h3>
+          <h2 class="header-title">Estatísticas &amp; Suas Músicas</h2>
           <span class="header-subtitle">Histórico de reproduções e suas avaliações no rádio</span>
         </div>
       </div>
-    </template>
+    </header>
 
     <div class="insights-content-wrapper">
       <!-- Toolbar superior: Input Date para escolher o ano + Ação de Sincronização -->
@@ -244,12 +238,11 @@
         </div>
       </div>
     </div>
-  </BaseModal>
+  </section>
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue';
-import BaseModal from '@/components/BaseModal.vue';
+import { ref, computed, watch, onMounted } from 'vue';
 import TrackReaction from './TrackReaction.vue';
 import { useRadioInsightsStore } from '@/stores/radioInsights';
 import { useRadioStore } from '@/stores/radio';
@@ -260,9 +253,6 @@ import { decode_html_entities } from '@/utils/string_helpers';
 import { radioRepository } from '@/services/localData/radioRepository';
 import { compactSong } from '@/utils/radioSong';
 import kadem_default_music from '@/assets/images/kadem-default-music.jpg';
-
-const props = defineProps({ modelValue: Boolean });
-defineEmits(['update:modelValue']);
 
 const store = useRadioInsightsStore();
 const radio = useRadioStore();
@@ -444,12 +434,9 @@ async function refresh() {
   await store.refresh(year.value);
 }
 
-watch(
-  () => props.modelValue,
-  (value) => {
-    if (value) void refresh();
-  }
-);
+onMounted(() => {
+  void refresh();
+});
 
 watch(items, async (tracks) => {
   const uploads = await Promise.all(
@@ -465,7 +452,22 @@ watch(items, async (tracks) => {
 </script>
 
 <style scoped>
-/* Header do Modal */
+.insights-view {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  min-height: 0;
+}
+
+.insights-view-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* Header */
 .insights-modal-header {
   display: flex;
   align-items: center;

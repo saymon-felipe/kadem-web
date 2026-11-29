@@ -73,7 +73,7 @@
                 @open-playlist="handle_select_playlist"
                 @create-playlist="handle_create_playlist"
                 @open-manage-collections="show_collections_modal = true"
-                @open-insights="show_insights = true"
+                @open-insights="push_route({ type: 'insights' })"
               />
 
               <div v-else-if="current_route.type === 'playlist'" class="playlist-detail-stage">
@@ -89,7 +89,7 @@
                     @change-cover="handle_change_cover"
                     @rename-playlist="handle_rename_playlist"
                     @delete-playlist="handle_delete_playlist"
-                    @show-insights="show_insights = true"
+                    @show-insights="push_route({ type: 'insights' })"
                   />
 
                   <div class="playlist-controls" :class="{ 'is-filter-open': show_playlist_filter }">
@@ -242,6 +242,8 @@
                 @open-show="handle_open_show"
                 @add-track-to-playlist="open_playlist_selector"
               />
+
+              <RadioInsightsPanel v-else-if="current_route.type === 'insights'" />
             </div>
           </Transition>
         </div>
@@ -326,8 +328,6 @@
       :show="show_collections_modal"
       @close="show_collections_modal = false"
     />
-
-    <RadioInsightsPanel v-model="show_insights" />
 
     <Teleport to="body">
       <PlaylistSelector
@@ -453,7 +453,6 @@ export default {
       unified_search_query: "",
 
       selected_playlist: null,
-      show_insights: false,
       tracks: [],
       playlist_tracks_request_id: 0,
       default_cover: defaultCover,
@@ -586,8 +585,8 @@ export default {
       return this.is_compact ? !this.is_sidebar_collapsed : this.is_sidebar_collapsed;
     },
     active_rail_section() {
-      if (this.show_insights) return "insights";
       const type = this.current_route.type;
+      if (type === "insights") return "insights";
       if (type === "music" || type === "playlist") return "music";
       if (type === "podcasts" || type === "show" || type === "creator") return "podcasts";
       return "discover";
@@ -761,11 +760,6 @@ export default {
     },
 
     handle_rail_navigate(section) {
-      if (section === "insights") {
-        this.show_insights = true;
-        return;
-      }
-      this.show_insights = false;
       this.push_route({ type: section });
     },
 
