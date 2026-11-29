@@ -56,10 +56,6 @@
       class="active-app-view"
       :class="{ 'is-visible': is_app_view_visible }"
     >
-      <button class="back-btn" @click="close_app">
-        <font-awesome-icon icon="arrow-left" /> Voltar
-      </button>
-
       <ContentErrorBoundary
         v-if="has_opened_radio"
         v-show="active_app === 'radio_flow'"
@@ -137,6 +133,8 @@ export default {
     },
   },
   beforeUnmount() {
+    this.stop_header_back_watch?.();
+    this.unregister_header_back?.();
     const windowStore = useWindowStore();
 
     if (!windowStore.currentUserWindows[this.windowId]) {
@@ -144,6 +142,18 @@ export default {
     }
   },
   mounted() {
+    this.stop_header_back_watch = this.$watch(
+      () => Boolean(this.active_app),
+      (hasApp) => {
+        if (hasApp && !this.unregister_header_back) {
+          this.unregister_header_back = this.windowNavigation?.registerHeaderBack?.(() => this.close_app()) || null;
+        } else if (!hasApp && this.unregister_header_back) {
+          this.unregister_header_back();
+          this.unregister_header_back = null;
+        }
+      },
+      { immediate: true },
+    );
     if (this.active_app === "radio_flow") {
       this.has_opened_radio = true;
     }

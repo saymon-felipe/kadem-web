@@ -152,7 +152,7 @@ test("Dexie v26 → v30 preserva lançamentos e adiciona os arquivos fiscal e pa
   old.close();
   const m = await setup();
   try {
-    assert.equal(m.db.verno, 30);
+    assert.equal(m.db.verno, 31);
     assert.equal((await m.db.finance_transactions.where("id").equals(123).first()).description, "Preservar");
     assert.ok(m.db.finance_receipt_files);
     assert.ok(m.db.finance_physical_cache);

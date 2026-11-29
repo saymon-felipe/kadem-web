@@ -10,6 +10,7 @@ async function withRadioFlow(run) {
   const stubs = {
     player: 'usePlayerStore', radio: 'useRadioStore', utils: 'useUtilsStore',
     windows: 'useWindowStore', app: 'useAppStore', radioInsights: 'useRadioInsightsStore',
+    podcasts: 'usePodcastsStore', discovery: 'useDiscoveryStore',
   };
   const server = await createServer({
     configFile: false, root: process.cwd(),

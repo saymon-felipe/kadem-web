@@ -26,7 +26,11 @@ export default {
     console.warn("[Projects] Conteúdo da aba isolado após erro:", error);
     return false;
   },
-  watch: { resetKey() { this.retry(); } },
+  watch: {
+    resetKey() {
+      if (this.failed) this.retry();
+    },
+  },
   methods: { retry() { this.revision++; this.failed = false; } },
 };
 </script>

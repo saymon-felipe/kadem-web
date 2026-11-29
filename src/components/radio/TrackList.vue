@@ -29,11 +29,15 @@
           <div class="track-row" :class="{
             'active-track': is_track_playing(track),
             'unavailable-track': is_track_unavailable(track),
+            'is-suggested-track': Boolean(track.is_suggested),
             'row-blink-success': success_feedback_map[track.youtube_id],
           }" @click="handle_row_click(track)" @dblclick="handle_desktop_dbl_click(track)"
             @dragstart="on_drag_start($event, track)">
             <span v-if="is_track_playing(track)" class="playing-icon">
               <font-awesome-icon icon="volume-high" />
+            </span>
+            <span v-else-if="track.is_suggested" class="suggested-index-icon" title="Sugestão semelhante">
+              <font-awesome-icon icon="wand-magic-sparkles" />
             </span>
             <span v-else class="track-index">{{ index + 1 }}</span>
 
@@ -52,8 +56,20 @@
               <div class="meta">
                 <div class="title-row">
                   <strong :title="decode_html_entities(track.title)">{{ decode_html_entities(track.title) }}</strong>
+                  <span
+                    v-if="track.is_suggested"
+                    class="suggested-badge"
+                    title="Sugestão semelhante — não faz parte da playlist"
+                  >
+                    Sugestão
+                  </span>
                   <font-awesome-icon v-if="track.source === 'upload'" icon="cloud-arrow-up" class="upload-badge"
                     title="Música enviada por você" />
+                  <YoutubePlaybackBadge
+                    v-else-if="track.youtube_id && !radioStore.hasTrackAudio(track)"
+                    compact
+                    placement="bottom"
+                  />
                   <TrackReaction :track="track" />
                 </div>
                 <small class="mobile-only-artist">{{ decode_html_entities(track.channel) }}</small>
@@ -96,14 +112,34 @@
             </div>
 
             <div class="col-channel">
-              {{ mode === "search" ? track.channel : format_date(track.created_at) }}
+              {{ mode === "search" ? track.channel : (track.is_suggested ? "Sugestão" : format_date(track.created_at)) }}
             </div>
             <div class="col-duration text-center">
               {{ format_duration(track.duration_seconds) }}
             </div>
 
             <div class="col-actions">
-              <button v-if="mode === 'playlist'" class="btn-circle options" @click.stop="open_menu($event, track)"
+              <template v-if="mode === 'playlist' && track.is_suggested">
+                <button
+                  type="button"
+                  class="btn-circle add"
+                  title="Adicionar definitivamente à playlist"
+                  aria-label="Adicionar à playlist"
+                  @click.stop="$emit('accept-suggestion', track)"
+                >
+                  <font-awesome-icon icon="circle-plus" />
+                </button>
+                <button
+                  type="button"
+                  class="btn-circle options"
+                  title="Dispensar sugestão"
+                  aria-label="Dispensar sugestão"
+                  @click.stop="$emit('dismiss-suggestion', track)"
+                >
+                  <font-awesome-icon icon="xmark" />
+                </button>
+              </template>
+              <button v-else-if="mode === 'playlist'" class="btn-circle options" @click.stop="open_menu($event, track)"
                 :disabled="is_track_unavailable(track)">
                 <font-awesome-icon icon="ellipsis-vertical" />
               </button>
@@ -184,6 +220,7 @@ import { getOfflineVideoQualities, getPlanLimits } from "@/services/subscription
 import { db } from "@/db";
 import kadem_default_music from "@/assets/images/kadem-default-music.jpg";
 import TrackReaction from './TrackReaction.vue';
+import YoutubePlaybackBadge from './player/YoutubePlaybackBadge.vue';
 
 export default {
   name: "TrackList",
@@ -191,6 +228,7 @@ export default {
   components: {
     TrackReaction,
     TrackOptionsMenu,
+    YoutubePlaybackBadge,
     draggable,
   },
 
@@ -924,6 +962,44 @@ export default {
 
 .track-row.active-track {
   background: var(--surface-3);
+}
+
+.track-row.is-suggested-track {
+  background: color-mix(in srgb, var(--ai-accent, var(--blue)) 7%, transparent);
+  box-shadow: inset 2px 0 0 var(--ai-accent, var(--blue));
+}
+
+.track-row.is-suggested-track:hover {
+  background: color-mix(in srgb, var(--ai-accent, var(--blue)) 13%, transparent);
+}
+
+.suggested-index-icon {
+  color: var(--ai-accent, var(--blue));
+  font-size: 0.85rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.suggested-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--ai-accent, var(--blue)) 16%, transparent);
+  color: var(--ai-accent, var(--blue));
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+  flex-grow: 0 !important;
+}
+
+.col-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
 }
 
 .track-row.active-track strong,

@@ -2,23 +2,36 @@
   <div class="radio-flow-widget glass">
     <div class="widget-header">
       <div class="widget-cover">
-        <img :src="current_music?.thumbnail || defaultMusicCover" alt="Capa" />
+        <img :src="active_cover" alt="Capa" />
       </div>
 
       <div class="radio-info">
-        <span class="music-title" :title="decode_html_entities(current_music?.title)">
-          {{ decode_html_entities(current_music?.title) || "Nenhuma música tocando" }}
+        <span class="music-title" :title="decode_html_entities(active_media?.title)">
+          {{ decode_html_entities(active_media?.title) || (is_podcast ? "Nenhum podcast tocando" : "Nenhuma música tocando") }}
         </span>
 
         <div class="tags-container">
+          <span class="context-pill" :class="{ podcast: is_podcast }">
+            <font-awesome-icon :icon="is_podcast ? 'podcast' : 'music'" />
+            {{ is_podcast ? 'Podcast' : 'Música' }}
+          </span>
           <span
             class="playlist-tag"
-            v-if="current_playlist?.name"
-            :title="decode_html_entities(current_playlist?.name)"
+            v-if="active_subtitle"
+            :title="decode_html_entities(active_subtitle)"
           >
-            {{ decode_html_entities(current_playlist?.name) }}
+            {{ decode_html_entities(active_subtitle) }}
           </span>
-          <span class="playlist-tag" v-else>--------</span>
+          <button
+            v-if="can_switch_context"
+            type="button"
+            class="switch-context-btn"
+            @click="switch_context"
+            :title="is_podcast ? 'Alternar para Músicas' : 'Alternar para Podcasts'"
+          >
+            <font-awesome-icon :icon="is_podcast ? 'music' : 'podcast'" />
+            {{ is_podcast ? 'Músicas' : 'Podcasts' }}
+          </button>
         </div>
 
         <button
@@ -56,11 +69,11 @@
       <button
         type="button"
         class="control-btn prev"
-        @click="prev"
-        title="Anterior"
+        @click="is_podcast ? skip_relative(-15) : prev()"
+        :title="is_podcast ? 'Voltar 15s' : 'Anterior'"
         :disabled="is_disabled_controls"
       >
-        <font-awesome-icon icon="backward-step" />
+        <font-awesome-icon :icon="is_podcast ? 'rotate-left' : 'backward-step'" />
       </button>
 
       <button
@@ -76,11 +89,11 @@
       <button
         type="button"
         class="control-btn next"
-        @click="next"
-        title="Próxima"
+        @click="is_podcast ? skip_relative(15) : next()"
+        :title="is_podcast ? 'Avançar 15s' : 'Próxima'"
         :disabled="is_disabled_controls"
       >
-        <font-awesome-icon icon="forward-step" />
+        <font-awesome-icon :icon="is_podcast ? 'rotate-right' : 'forward-step'" />
       </button>
     </div>
   </div>
@@ -109,20 +122,36 @@ export default {
   },
   computed: {
     ...mapState(usePlayerStore, [
+      "active_context",
+      "active_media",
       "current_music",
+      "current_episode",
       "current_playlist",
       "is_playing",
       "is_loading",
       "playback_position",
     ]),
+    is_podcast() {
+      return this.active_context === "podcast";
+    },
+    active_cover() {
+      return this.active_media?.thumbnail_url || this.active_media?.thumbnail || this.defaultMusicCover;
+    },
+    active_subtitle() {
+      if (this.is_podcast) return this.current_episode?.show_title || this.current_episode?.channel || "Podcast";
+      return this.current_playlist?.name || this.current_music?.channel || "";
+    },
+    can_switch_context() {
+      return this.is_podcast ? !!this.current_music : !!this.current_episode;
+    },
     is_disabled_controls() {
-      return !this.current_music || this.is_loading || this.is_starting_playback;
+      return !this.active_media || this.is_loading || this.is_starting_playback;
     },
     is_seek_disabled() {
       return this.is_disabled_controls || this.duration <= 0;
     },
     is_disabled() {
-      return !this.current_music;
+      return !this.active_media;
     },
     progress_style() {
       const percent =
@@ -137,7 +166,7 @@ export default {
     },
   },
   watch: {
-    current_music: {
+    active_media: {
       handler(newVal) {
         if (newVal) {
           this.ui_current_time = Number(this.playback_position) || 0;
@@ -192,6 +221,12 @@ export default {
     },
     prev() {
       return radioFlowApi.previous();
+    },
+    skip_relative(seconds) {
+      return radioFlowApi.skip_relative(seconds);
+    },
+    switch_context() {
+      return radioFlowApi.resume_context(this.is_podcast ? "music" : "podcast");
     },
 
     start_ticker() {
@@ -305,6 +340,40 @@ export default {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+.context-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: var(--blue);
+  color: #fff;
+}
+
+.context-pill.podcast {
+  background: var(--ai-accent);
+}
+
+.switch-context-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.72rem;
+  font-weight: 600;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-2);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.switch-context-btn:hover {
+  background: var(--surface-3);
 }
 
 .playlist-tag {

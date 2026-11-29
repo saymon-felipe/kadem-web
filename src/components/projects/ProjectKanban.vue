@@ -1,10 +1,6 @@
 <template>
   <div class="kanban-board">
     <div class="kanban-header">
-      <button class="btn-icon" @click="$emit('back-to-list')">
-        <font-awesome-icon icon="chevron-left" />
-      </button>
-
       <div class="header-controls">
         <ProjectDropdown
           :projects="projects"

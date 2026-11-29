@@ -308,6 +308,9 @@ export const radioRepository = {
           cover: apiPl.cover,
           id: apiPl.id,
           user_id: apiPl.user_id,
+          collection_id: apiPl.collection_id !== undefined ? apiPl.collection_id : (localPl?.collection_id ?? null),
+          creator_id: apiPl.creator_id !== undefined ? apiPl.creator_id : (localPl?.creator_id ?? null),
+          channel_id: apiPl.channel_id !== undefined ? apiPl.channel_id : (localPl?.channel_id ?? null),
           created_at: apiPl.created_at,
           updated_at: apiPl.updated_at
         };
@@ -349,6 +352,9 @@ export const radioRepository = {
               youtube_id: apiTrack.youtube_id,
               title: apiTrack.title,
               channel: apiTrack.channel,
+              channel_id: apiTrack.channel_id !== undefined ? apiTrack.channel_id : (existingTrack?.channel_id ?? null),
+              creator_id: apiTrack.creator_id !== undefined ? apiTrack.creator_id : (existingTrack?.creator_id ?? null),
+              collection_id: apiTrack.collection_id !== undefined ? apiTrack.collection_id : (existingTrack?.collection_id ?? null),
               thumbnail: apiTrack.thumbnail,
               duration_seconds: apiTrack.duration_seconds,
               created_at: apiTrack.created_at,

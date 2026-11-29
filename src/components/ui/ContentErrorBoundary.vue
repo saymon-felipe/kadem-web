@@ -26,7 +26,11 @@ export default {
   errorCaptured(error) {
     const revision = this.revision;
     this.$nextTick(() => { if (revision === this.revision) this.failed = true; });
-    console.warn("[Interface] Conteúdo isolado após erro:", error);
+    if (import.meta.env.DEV) {
+      console.error("[Interface] Conteúdo isolado após erro:", error);
+    } else {
+      console.warn("[Interface] Conteúdo isolado após erro:", error);
+    }
     return false;
   },
   watch: { resetKey() { this.revision++; this.failed = false; } },

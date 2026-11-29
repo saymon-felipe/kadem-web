@@ -6,7 +6,10 @@
 // Funções puras (sem stores nem alias "@/"), testadas por `npm run test:genos`.
 
 // `req` e `port` são da ponte Agenda/Health/Nexo (utils/genos_bridge.js); saem da URL junto com os demais.
-export const GENOS_QUERY_KEYS = Object.freeze(["genos", "playlist", "track", "shuffle", "key", "nonce", "req", "port"]);
+export const GENOS_QUERY_KEYS = Object.freeze([
+  "genos", "playlist", "track", "podcast", "episode", "resume", "queue", "radio",
+  "shuffle", "key", "nonce", "req", "port",
+]);
 
 const MIN_KEY_LENGTH = 16;
 const MAX_NAME_LENGTH = 120;
@@ -50,15 +53,34 @@ export function parse_genos_command(query) {
   if (!has_genos_query(query) || first(query.genos) !== "play") return null;
 
   const key = String(first(query.key) ?? "").trim();
-  const playlist = String(first(query.playlist) ?? "").trim().slice(0, MAX_NAME_LENGTH);
-  const track = String(first(query.track) ?? "").trim().slice(0, MAX_NAME_LENGTH);
-  if (key.length < MIN_KEY_LENGTH || (!playlist && !track)) return null;
+  if (key.length < MIN_KEY_LENGTH) return null;
+
+  const readName = (param) => String(first(param) ?? "").trim().slice(0, MAX_NAME_LENGTH);
+  const playlist = readName(query.playlist);
+  const track = readName(query.track);
+  const podcast = readName(query.podcast);
+  const episode = readName(query.episode);
+  const resumeRaw = readName(query.resume).toLowerCase();
+  const resume = resumeRaw === "podcast" || resumeRaw === "music" ? resumeRaw : "";
+  const queueRaw = readName(query.queue).toLowerCase();
+  const queue = queueRaw === "inbox" || queueRaw === "podcasts" ? queueRaw : "";
+  const radio = readName(query.radio);
+
+  let target = null;
+  if (playlist) target = { kind: "playlist", name: playlist };
+  else if (track) target = { kind: "track", name: track };
+  else if (podcast) target = { kind: "podcast", name: podcast };
+  else if (episode) target = { kind: "episode", name: episode };
+  else if (resume) target = { kind: "resume", context: resume, name: resume };
+  else if (queue) target = { kind: "podcast_inbox", name: queue };
+  else if (radio) target = { kind: "radio", name: radio };
+
+  if (!target) return null;
 
   const port = Number(first(query.port));
   return {
     action: "play",
-    kind: playlist ? "playlist" : "track",
-    name: playlist || track,
+    ...target,
     shuffle: ["1", "true", "sim"].includes(String(first(query.shuffle) ?? "").toLowerCase()),
     key,
     nonce: String(first(query.nonce) ?? "").slice(0, 64),
@@ -195,9 +217,51 @@ export async function match_downloaded_track(tracks, wanted, hasFile) {
   return null;
 }
 
+/** O show de podcast cujo título ou autor melhor corresponde à fala, ou null. Empate: título mais curto. */
+export function match_podcast(shows, wanted) {
+  let best = null;
+  let best_score = 0;
+  for (const show of shows || []) {
+    if (!show) continue;
+    const title = show.title ?? show.name ?? "";
+    const title_score = score_name(title, wanted);
+    const author_score = show.author ? Math.round(score_name(show.author, wanted) * 0.9) : 0;
+    const combined_score = title && show.author ? Math.min(95, score_name(`${title} ${show.author}`, wanted)) : 0;
+    const score = Math.max(title_score, author_score, combined_score);
+    if (score < PLAYLIST_THRESHOLD) continue;
+    if (score > best_score || (score === best_score && String(title).length < String(best?.title ?? best?.name ?? "").length)) {
+      best = show;
+      best_score = score;
+    }
+  }
+  return best;
+}
+
+/** O episódio cujo título + nome do show melhor correspondem à fala, ou null. */
+export function match_episode(episodes, wanted, opts = {}) {
+  if (!Array.isArray(episodes) || !episodes.length) return null;
+  const wrapped = episodes.map((ep) => (ep ? {
+    ...ep,
+    channel: ep.show_title || ep.show?.title || ep.channel || ep.artist || "",
+    _original_episode: ep,
+  } : null));
+  const prefer = typeof opts.prefer === "function"
+    ? (item) => opts.prefer(item._original_episode)
+    : undefined;
+  const matched = match_track(wrapped, wanted, { ...opts, ...(prefer ? { prefer } : {}) });
+  return matched?._original_episode ?? null;
+}
+
 /** Confirma que a mídia realmente iniciada corresponde ao pedido, sem confundir o áudio anterior com o novo. */
-export function is_requested_track_playing(player, youtubeId = "") {
-  if (player.is_loading || (youtubeId && player.current_music?.youtube_id !== youtubeId)) return false;
+export function is_requested_track_playing(player, mediaId = "") {
+  if (!player || player.is_loading) return false;
+  const isPodcast = player.active_context === "podcast";
+  if (mediaId) {
+    const matches = isPodcast
+      ? (player.current_episode?.id === mediaId || player.current_episode?.youtube_id === mediaId)
+      : player.current_music?.youtube_id === mediaId;
+    if (!matches) return false;
+  }
   if (player.player_mode === "native") {
     const media = player.native_audio_instance;
     return !!media && !media.paused && !media.ended && media.readyState >= 3;
@@ -206,7 +270,8 @@ export function is_requested_track_playing(player, youtubeId = "") {
     const yt = player.yt_player_instance;
     if (yt?.getPlayerState?.() !== 1) return false;
     const activeId = yt.getVideoData?.()?.video_id;
-    return !youtubeId || activeId === youtubeId;
+    const expectedYtId = isPodcast ? (player.current_episode?.youtube_id || mediaId) : mediaId;
+    return !expectedYtId || activeId === expectedYtId;
   }
   return false;
 }
@@ -217,6 +282,10 @@ export function genos_failure_message(reason, name = "") {
   switch (reason) {
     case "playlist_not_found": return `Não encontrei a playlist ${quoted}.`;
     case "playlist_empty": return `A playlist ${quoted} está vazia.`;
+    case "podcast_not_found": return `Não encontrei o podcast ${quoted}.`;
+    case "podcast_empty": return `O podcast ${quoted} não tem episódios disponíveis.`;
+    case "episode_not_found": return `Não encontrei o episódio ${quoted}.`;
+    case "radio_failed": return `Não consegui iniciar a rádio ${quoted} agora.`;
     case "offline_not_downloaded": return `Sem internet, e ${quoted} não tem músicas baixadas neste aparelho.`;
     case "offline_not_found": return `Sem internet, e não encontrei ${quoted} entre as músicas baixadas.`;
     case "not_found": return `Não encontrei ${quoted} no YouTube.`;

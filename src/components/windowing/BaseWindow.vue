@@ -53,18 +53,20 @@
       @mousedown.left.stop="startDrag"
       @dblclick.stop="handleToggleMaximize"
     >
-      <button
-        v-if="isMobile"
-        type="button"
-        class="window-control-btn back"
-        title="Voltar"
-        aria-label="Voltar"
-        @click.stop="navigateBack"
-        @mousedown.stop
-        @dblclick.stop
-      >
-        <font-awesome-icon icon="arrow-left" />
-      </button>
+      <Transition name="scale-btn">
+        <button
+          v-if="showHeaderBackButton"
+          type="button"
+          class="window-control-btn back"
+          title="Voltar"
+          aria-label="Voltar"
+          @click.stop="handleHeaderBack"
+          @mousedown.stop
+          @dblclick.stop
+        >
+          <font-awesome-icon icon="arrow-left" />
+        </button>
+      </Transition>
       <span
         class="window-title"
         :class="{ 'projects-window-title': isProjectsWindow }"
@@ -151,6 +153,10 @@ export default {
   data() {
     return {
       componentMap: createWindowComponentMap(),
+      windowNav: createWindowNavigation(
+        () => this.isActive && !this.windowData.isMinimized,
+        () => !this.windowData.isMinimized,
+      ),
       isDragging: false,
       dragPosition: null,
       isRestoring: false,
@@ -159,10 +165,7 @@ export default {
   },
   provide() {
     return {
-      [windowNavigationKey]: createWindowNavigation(
-        () => this.isActive && !this.windowData.isMinimized,
-        () => !this.windowData.isMinimized,
-      ),
+      [windowNavigationKey]: this.windowNav,
     };
   },
   computed: {
@@ -175,6 +178,9 @@ export default {
     },
     isProjectsWindow() {
       return this.windowData.componentId === "ProjectsWindow";
+    },
+    showHeaderBackButton() {
+      return Boolean(this.isMobile || this.windowNav?.canGoBack);
     },
     mobile_back_active() {
       return this.isActive && !this.windowData.isMinimized;
@@ -221,6 +227,13 @@ export default {
       this.componentMap = createWindowComponentMap();
     },
     navigateBack,
+    handleHeaderBack() {
+      if (this.isMobile) {
+        this.navigateBack();
+        return;
+      }
+      this.windowNav?.triggerHeaderBack();
+    },
     mobile_back() {
       this.minimize();
     },

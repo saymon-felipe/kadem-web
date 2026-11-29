@@ -8,7 +8,18 @@ const importWithRetry = (importFn, loadingComponent) => {
   return defineAsyncComponent({
     loadingComponent,
     delay: 0,
-    loader: importFn,
+    loader: async () => {
+      try {
+        return await importFn();
+      } catch (firstError) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        try {
+          return await importFn();
+        } catch {
+          throw firstError;
+        }
+      }
+    },
     timeout: 15000,
   });
 };

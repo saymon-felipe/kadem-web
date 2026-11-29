@@ -75,6 +75,20 @@ export default {
     },
   },
   mounted() {
+    this.stop_header_back_watch = this.$watch(
+      () => this.active && this.project_exists,
+      (canBack) => {
+        if (canBack && !this.unregister_header_back) {
+          this.unregister_header_back = this.windowNavigation?.registerHeaderBack?.(() => {
+            this.$emit("project-selected", null);
+          }) || null;
+        } else if (!canBack && this.unregister_header_back) {
+          this.unregister_header_back();
+          this.unregister_header_back = null;
+        }
+      },
+      { immediate: true },
+    );
     this.overlay_scope.target = markRaw(this.$refs.panel);
     this.resize_observer = new ResizeObserver(([entry]) => {
       if (!entry.contentRect.width || !entry.contentRect.height) return;
@@ -84,6 +98,8 @@ export default {
     this.resize_observer.observe(this.$refs.panel);
   },
   beforeUnmount() {
+    this.stop_header_back_watch?.();
+    this.unregister_header_back?.();
     this.resize_observer?.disconnect();
   },
 };

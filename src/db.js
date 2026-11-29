@@ -152,6 +152,17 @@ db.version(30).stores({
   agenda_sync_state: '&user_id',
 });
 
+db.version(31).stores({
+  podcast_shows: "&id, source_type, last_synced_at",
+  podcast_subscriptions: "&show_id, collection_id, sort_order",
+  podcast_episodes: "&id, show_id, published_at, [show_id+published_at]",
+  episode_progress: "&episode_id, status, is_saved, last_played_at, updated_at",
+  radio_collections: "&id, scope, sort_order",
+  followed_creators: "&id, source_type, name",
+  global_podcast_audio_cache: "&episode_id, created_at",
+  radio_discovery_cache: "&cache_key, namespace, expires_at",
+});
+
 function canUseBrowserStorage() {
   return typeof window !== "undefined" && typeof window.sessionStorage !== "undefined";
 }

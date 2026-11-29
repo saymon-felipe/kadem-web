@@ -31,5 +31,31 @@ export const mobileNavigationMixin = {
 };
 
 export function createWindowNavigation(isActive, isVisible = isActive) {
-  return reactive({ active: computed(isActive), visible: computed(isVisible) });
+  const headerBackHandlers = reactive([]);
+
+  function registerHeaderBack(handler) {
+    if (typeof handler !== "function") return () => {};
+    headerBackHandlers.push(handler);
+    return () => {
+      const idx = headerBackHandlers.indexOf(handler);
+      if (idx !== -1) headerBackHandlers.splice(idx, 1);
+    };
+  }
+
+  function triggerHeaderBack() {
+    const handler = headerBackHandlers[headerBackHandlers.length - 1];
+    if (typeof handler === "function") {
+      handler();
+      return true;
+    }
+    return false;
+  }
+
+  return reactive({
+    active: computed(isActive),
+    visible: computed(isVisible),
+    canGoBack: computed(() => headerBackHandlers.length > 0),
+    registerHeaderBack,
+    triggerHeaderBack,
+  });
 }

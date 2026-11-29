@@ -1,8 +1,11 @@
 import { defineStore } from "pinia";
 import { markRaw } from "vue";
-import { radioRepository } from "../services/localData";
+import { radioRepository, radioPodcastRepository } from "../services/localData";
 import { api } from "../plugins/api";
 import { useRadioStore } from "./radio.js";
+import { usePodcastsStore, resolveEpisodeMediaUrl, isPersistedEpisodeId } from "./podcasts.js";
+import { useDiscoveryStore } from "./discovery.js";
+import { useAppStore } from "./app.js";
 import { useUtilsStore } from "../stores/utils";
 import MediaSessionManager from "../services/MediaSessionManager";
 import silentAudioUrl from "@/assets/audios/silent-audio.mp3";
@@ -35,6 +38,7 @@ const NORMALIZATION_STORAGE_PREFIX = "kadem_radio_normalization_enabled";
 const AUDIO_SETTINGS_STORAGE_PREFIX = "kadem_radio_audio_settings";
 const normalization_runtimes = new WeakMap();
 const listening_runtimes = new WeakMap();
+const sleep_timer_handles = new WeakMap();
 
 function normalization_runtime(store) {
   // Pinia can wrap `this` in a distinct proxy for each action (devtools).
@@ -49,11 +53,24 @@ function normalization_runtime(store) {
 
 export const usePlayerStore = defineStore("player", {
   state: () => ({
+    active_context: "music", // "music" | "podcast"
     current_music: null,
     current_playlist: null,
     viewed_playlist_id: null,
     queue: [],
     played_history: [],
+    current_episode: null,
+    podcast_queue: [],
+    podcast_played_history: [],
+    podcast_playback_position: 0,
+    podcast_playback_rate: 1.0,
+    last_episode_progress_sync_at: 0,
+    music_playback_position: 0,
+    autoplay_music_radio: true,
+    autoplay_podcast_inbox: false,
+    radio_seed_track: null,
+    sleep_timer_ends_at: null,
+    sleep_timer_mode: null,
     is_loading: false,
     is_playing: false,
     player_mode: "none",
@@ -72,7 +89,7 @@ export const usePlayerStore = defineStore("player", {
     active_app: null,
     // Aba ativa por app do Produtividade ({ kadem_nexo: "budget", ... }); so local, sobrevive ao F5.
     active_app_tabs: {},
-    mobile_tab: "playlists",
+    mobile_tab: "discover",
     is_initialized: false,
     // Conta os pedidos de reprodução desta aba. A restauração da sessão anterior (preferências do servidor e o
     // player do YouTube ficando pronto) desiste quando ele muda, para não pausar nem trocar o que acabou de começar.
@@ -92,6 +109,18 @@ export const usePlayerStore = defineStore("player", {
     show_lyrics: false,
     is_video_active: false,
   }),
+
+  getters: {
+    active_media: (state) => (state.active_context === "podcast" ? state.current_episode : state.current_music),
+    active_queue: (state) => (state.active_context === "podcast" ? state.podcast_queue : state.queue),
+    active_chapters: (state) => {
+      const chapters = state.current_episode?.chapters_json;
+      if (!Array.isArray(chapters)) return [];
+      return [...chapters]
+        .filter((ch) => ch && Number.isFinite(Number(ch.start_seconds)) && ch.title)
+        .sort((a, b) => Number(a.start_seconds) - Number(b.start_seconds));
+    },
+  },
 
   actions: {
     start_listening_tracking() {
@@ -256,7 +285,7 @@ export const usePlayerStore = defineStore("player", {
       this._apply_youtube_volume(!this.normalization_enabled);
       this.audio_settings_status = this.audio_settings.enabled ? "pending" : "disabled";
       this.audio_settings_detail = "";
-      if (!this.current_music) return;
+      if (!this.active_media) return;
       const descriptor = this.is_video_active ? runtime.video : this.player_mode === "native" ? runtime.native : null;
       if (descriptor) {
         if (descriptor.allowed === false) {
@@ -268,7 +297,7 @@ export const usePlayerStore = defineStore("player", {
         if (!this.normalization_enabled && !this.audio_settings.enabled) return;
         const user_id = useAuthStore().user?.id;
         void this._get_normalizer().start(descriptor.element, {
-          key: profile_key(user_id, this.current_music, descriptor.source), user_id,
+          key: profile_key(user_id, this.active_media, descriptor.source), user_id,
           remote: typeof descriptor.source === "string" && !descriptor.source.startsWith("blob:"),
           start_position: descriptor.start_position || 0,
           initial_profile: descriptor.initial_profile,
@@ -522,10 +551,10 @@ export const usePlayerStore = defineStore("player", {
     /**
      * Centraliza a atualização completa da MediaSession (Handlers + Metadados + Estado)
      */
-    _refresh_media_session(track = this.current_music, is_playing = this.is_playing, mode = this.player_mode) {
+    _refresh_media_session(track = this.active_media, is_playing = this.is_playing, mode = this.player_mode) {
       if (!track) return;
       this._setup_media_session_handlers();
-      MediaSessionManager.set_metadata(track, mode);
+      MediaSessionManager.set_metadata(track, mode, this.active_context);
       MediaSessionManager.set_playback_state(is_playing);
     },
 
@@ -538,6 +567,8 @@ export const usePlayerStore = defineStore("player", {
         onNext: () => store.next(),
         onSeek: (details) =>
           details.seekTime !== undefined && store.seek_to(details.seekTime),
+        onSeekBackward: (details) => store.skip_relative(-(details?.seekOffset || 15)),
+        onSeekForward: (details) => store.skip_relative(details?.seekOffset || 15),
       });
     },
 
@@ -557,16 +588,28 @@ export const usePlayerStore = defineStore("player", {
       if (!Number.isFinite(duration) || !Number.isFinite(position) || duration <= 0)
         return;
 
+      const rate = this.active_context === "podcast" ? Number(this.podcast_playback_rate) || 1.0 : 1.0;
       MediaSessionManager.set_position_state({
         duration: duration,
         position: Math.min(position, duration),
-        playbackRate: this.is_playing ? 1.0 : 0.0,
+        playbackRate: this.is_playing ? rate : 0.0,
       });
     },
 
-    async _handle_native_playback(track, source, should_play, start_seconds = 0) {
+    _apply_active_playback_rate() {
+      const rate = this.active_context === "podcast" ? Math.min(2.5, Math.max(0.5, Number(this.podcast_playback_rate) || 1.0)) : 1.0;
+      if (this.native_audio_instance) {
+        try { this.native_audio_instance.playbackRate = rate; } catch { /* noop */ }
+      }
+      if (this.yt_player_instance?.setPlaybackRate) {
+        try { this.yt_player_instance.setPlaybackRate(rate); } catch { /* noop */ }
+      }
+    },
+
+    async _handle_native_playback(track, source, should_play, start_seconds = 0, { fallback_source = null } = {}) {
       const audio = this._ensure_audio_instance();
       this.is_loading = true;
+      let fallback_attempted = false;
 
       try {
         audio.crossOrigin = "anonymous";
@@ -574,19 +617,30 @@ export const usePlayerStore = defineStore("player", {
           this.current_audio_url = URL.createObjectURL(source);
           audio.src = this.current_audio_url;
         } else {
-          // URL remota (ex.: música enviada ainda não cacheada offline): o
+          // URL remota (ex.: música enviada ou podcast RSS): o
           // áudio nativo consome direto via range requests, sem blob local.
           this.current_audio_url = null;
           audio.src = source;
         }
         audio.loop = false;
         audio.volume = this.volume;
+        audio.playbackRate = this.active_context === "podcast" ? (Number(this.podcast_playback_rate) || 1.0) : 1.0;
         const runtime = normalization_runtime(this);
         runtime.native = { element: audio, source, start_position: start_seconds, pending_play: should_play };
         audio.onerror = () => {
           if (typeof source !== "string" || this.native_audio_instance !== audio) return;
+          if (fallback_source && !fallback_attempted && audio.src !== fallback_source) {
+            fallback_attempted = true;
+            audio.crossOrigin = null;
+            audio.removeAttribute("crossorigin");
+            audio.src = fallback_source;
+            if (should_play) {
+              audio.play().then(() => { this.is_playing = true; }).catch(() => { this.is_playing = false; });
+            }
+            return;
+          }
           this._recover_native_audio(audio);
-          if (this.normalization_enabled) this._set_normalization_state({ status: "unavailable", detail: "Este upload não permite análise de áudio. Reprodução original mantida." });
+          if (this.normalization_enabled) this._set_normalization_state({ status: "unavailable", detail: "Este áudio não permite análise avançada. Reprodução original mantida." });
         };
         this._refresh_normalization();
 
@@ -613,8 +667,32 @@ export const usePlayerStore = defineStore("player", {
         }
       } catch (e) {
         if (this.native_audio_instance !== audio) return;
+        const retry_urls = [];
+        if (typeof source === "string" && audio.crossOrigin) retry_urls.push(source);
+        if (fallback_source && fallback_source !== source && !fallback_attempted) {
+          fallback_attempted = true;
+          retry_urls.push(fallback_source);
+        }
+
+        for (const candidate_url of retry_urls) {
+          try {
+            audio.crossOrigin = null;
+            audio.removeAttribute("crossorigin");
+            audio.src = candidate_url;
+            if (should_play) {
+              await audio.play();
+              this.is_playing = true;
+              return;
+            }
+          } catch (retryErr) {
+            console.warn("Erro playback nativo (retry):", retryErr?.message || retryErr);
+          }
+        }
         console.error("Erro fatal nativo:", e);
         this.is_playing = false;
+        try {
+          useAppStore().showToast?.({ message: "Não foi possível reproduzir este áudio agora.", type: "error" });
+        } catch { /* store opcional em testes */ }
       } finally {
         const descriptor = normalization_runtime(this).native;
         if (descriptor?.element === audio) descriptor.pending_play = false;
@@ -679,6 +757,7 @@ export const usePlayerStore = defineStore("player", {
             videoId: track.youtube_id,
             startSeconds: Math.max(0, Number(start_seconds) || 0),
           });
+          this._apply_active_playback_rate();
           this.is_playing = true;
           this._activate_silent_anchor();
           this._watch_youtube_start(track.youtube_id);
@@ -687,6 +766,7 @@ export const usePlayerStore = defineStore("player", {
             videoId: track.youtube_id,
             startSeconds: Math.max(0, Number(start_seconds) || 0),
           });
+          this._apply_active_playback_rate();
           this.is_playing = false;
         }
 
@@ -766,12 +846,23 @@ export const usePlayerStore = defineStore("player", {
       return shuffled_tracks;
     },
 
-    async play_track(track, playlist = null, { force_restart = false } = {}) {
+    async play_track(track, playlist = null, { force_restart = false, preserve_radio_seed = false } = {}) {
       this.local_play_epoch += 1;
       this.youtube_failure = null;
       this.pending_youtube_restore = null;
       this.pending_youtube_play = null;
-      const isSameTrack = this._are_same_tracks(track, this.current_music);
+
+      if (this.active_context === "podcast" && this.current_episode) {
+        const current_ep_pos = this.get_current_time();
+        this.podcast_playback_position = current_ep_pos;
+        void this._persist_episode_progress(this.current_episode, current_ep_pos, { force: true });
+      }
+
+      const was_music = this.active_context === "music";
+      this.active_context = "music";
+      if (!preserve_radio_seed && playlist) this.radio_seed_track = null;
+
+      const isSameTrack = was_music && this._are_same_tracks(track, this.current_music);
 
       if (isSameTrack && !force_restart) {
         this.toggle_play();
@@ -844,6 +935,21 @@ export const usePlayerStore = defineStore("player", {
         console.warn("[PlayerStore] Aviso: Falha ao hidratar metadados da track:", err);
       }
 
+      if (!targetTrack.youtube_id && targetTrack.source !== "upload" && targetTrack.title) {
+        this.is_loading = true;
+        const resolved = await useDiscoveryStore().resolveTrack(targetTrack);
+        if (resolved?.youtube_id) {
+          targetTrack = resolved;
+        } else {
+          this.is_loading = false;
+          this.is_playing = false;
+          try {
+            useAppStore().showToast?.({ message: "Não foi possível localizar o áudio desta faixa agora.", type: "error" });
+          } catch { /* store opcional */ }
+          return;
+        }
+      }
+
       const { audio_blob: _audio_blob, ...cleanTrack } = targetTrack;
       this.current_music = cleanTrack;
       this.playback_position = 0;
@@ -914,12 +1020,364 @@ export const usePlayerStore = defineStore("player", {
       this.syncState();
     },
 
+    async _persist_episode_progress(episode, position_seconds, { status = null, force = false } = {}) {
+      if (!episode?.id) return;
+      const now = Date.now();
+      if (!force && now - this.last_episode_progress_sync_at < 10000) return;
+      this.last_episode_progress_sync_at = now;
+      const duration = Number(episode.duration_seconds) || this.get_duration() || 0;
+      const clamped = Math.max(0, Number(position_seconds) || 0);
+      const next_status = status || (duration > 0 && clamped / duration >= 0.95 ? "completed" : "in_progress");
+      try {
+        await usePodcastsStore().saveEpisodeProgress(episode, {
+          position_seconds: next_status === "completed" ? 0 : clamped,
+          duration_seconds: Math.round(duration),
+          status: next_status,
+        });
+      } catch (err) {
+        console.warn("[PlayerStore] Falha ao salvar progresso do episódio:", err?.message || err);
+      }
+    },
+
+    async play_episode(episode, { queue = null, start_seconds = null, force_restart = false, show_rate = null } = {}) {
+      if (!episode) return;
+      this.local_play_epoch += 1;
+      this.youtube_failure = null;
+      this.pending_youtube_restore = null;
+      this.pending_youtube_play = null;
+
+      if (this.active_context === "music" && this.current_music) {
+        this.music_playback_position = this.get_current_time();
+        this.playback_position = this.music_playback_position;
+        await this._finish_listening("skipped");
+      } else if (this.active_context === "podcast" && this.current_episode && this.current_episode.id !== episode.id) {
+        const prev_pos = this.get_current_time();
+        this.podcast_playback_position = prev_pos;
+        void this._persist_episode_progress(this.current_episode, prev_pos, { force: true });
+      }
+
+      const was_podcast = this.active_context === "podcast";
+      const is_same = was_podcast && this.current_episode?.id && this.current_episode.id === episode.id;
+      this.active_context = "podcast";
+
+      if (is_same && !force_restart) {
+        this.toggle_play();
+        return;
+      }
+
+      if (Array.isArray(queue)) {
+        this.podcast_queue = queue.filter((ep) => ep && ep.id !== episode.id);
+      } else {
+        this.podcast_queue = this.podcast_queue.filter((ep) => ep && ep.id !== episode.id);
+      }
+
+      if (this.current_audio_url) {
+        URL.revokeObjectURL(this.current_audio_url);
+        this.current_audio_url = null;
+      }
+      this._reset_native_player();
+
+      const podcastsStore = usePodcastsStore();
+      const saved_progress = podcastsStore.progressFor(episode.id);
+      let resume_pos = start_seconds != null
+        ? Math.max(0, Number(start_seconds) || 0)
+        : (saved_progress?.status !== "completed" ? Math.max(0, Number(saved_progress?.position_seconds) || 0) : 0);
+
+      if (force_restart && start_seconds == null) resume_pos = 0;
+
+      if (show_rate && Number.isFinite(Number(show_rate))) {
+        this.podcast_playback_rate = Math.min(2.5, Math.max(0.5, Number(show_rate)));
+      }
+
+      this.current_episode = { ...episode, kind: "episode" };
+      this.podcast_playback_position = resume_pos;
+      this.playback_position = resume_pos;
+      this.last_episode_progress_sync_at = 0;
+      this.is_loading = true;
+      this.is_playing = false;
+
+      this._refresh_media_session(this.current_episode, false, "unknown");
+
+      const is_youtube = episode.source_type === "youtube" && !!episode.youtube_id;
+      let offline_blob = null;
+      try {
+        if (is_youtube) {
+          offline_blob = await radioRepository.getGlobalAudioBlob(episode.youtube_id)
+            || await radioRepository.getGlobalVideoBlob(episode.youtube_id);
+        } else {
+          offline_blob = await radioPodcastRepository.getPodcastAudioBlob(episode.id);
+        }
+      } catch (err) {
+        console.warn("[PlayerStore] Falha ao checar cache offline de episódio:", err);
+      }
+
+      const resolvedStreamUrl = resolveEpisodeMediaUrl(episode);
+      if (offline_blob) {
+        this.player_mode = "native";
+        if (this.yt_player_instance?.pauseVideo) this.yt_player_instance.pauseVideo();
+        await this._handle_native_playback(this.current_episode, offline_blob, true, resume_pos);
+      } else if (!is_youtube && resolvedStreamUrl) {
+        const utilsStore = useUtilsStore();
+        if (!utilsStore.connection.connected) {
+          this.is_loading = false;
+          this.is_playing = false;
+          try {
+            useAppStore().showToast?.({ message: "Sem internet e este episódio não está baixado offline.", type: "warning" });
+          } catch { /* noop */ }
+          return;
+        }
+        this.player_mode = "native";
+        if (this.yt_player_instance?.pauseVideo) this.yt_player_instance.pauseVideo();
+        const directFallback = episode.audio_url && episode.audio_url !== resolvedStreamUrl ? episode.audio_url : null;
+        await this._handle_native_playback(this.current_episode, resolvedStreamUrl, true, resume_pos, {
+          fallback_source: directFallback,
+        });
+      } else if (is_youtube) {
+        const utilsStore = useUtilsStore();
+        if (!utilsStore.connection.connected) {
+          this.is_loading = false;
+          this.is_playing = false;
+          try {
+            useAppStore().showToast?.({ message: "Sem internet e este episódio não está baixado offline.", type: "warning" });
+          } catch { /* noop */ }
+          return;
+        }
+        this.player_mode = "youtube";
+        await this._activate_silent_anchor();
+        await this._playYoutube(this.current_episode, true, resume_pos);
+      } else {
+        this.is_loading = false;
+        this.is_playing = false;
+        try {
+          useAppStore().showToast?.({ message: "Este episódio não possui fonte de áudio reproduzível.", type: "warning" });
+        } catch { /* noop */ }
+        return;
+      }
+
+      this._apply_active_playback_rate();
+      this._refresh_media_session(this.current_episode, this.is_playing);
+      void this._persist_episode_progress(this.current_episode, resume_pos, { status: "in_progress", force: true });
+      this.syncState();
+    },
+
+    async switch_context(target_context, { auto_play = false } = {}) {
+      if (!["music", "podcast"].includes(target_context)) return;
+      if (this.active_context === target_context) {
+        if (auto_play && !this.is_playing && this.active_media) await this.toggle_play();
+        return;
+      }
+
+      const current_time = this.get_current_time();
+      if (this.active_context === "podcast" && this.current_episode) {
+        this.podcast_playback_position = current_time;
+        void this._persist_episode_progress(this.current_episode, current_time, { force: true });
+      } else if (this.active_context === "music" && this.current_music) {
+        this.music_playback_position = current_time;
+      }
+
+      if (this.is_playing) {
+        if (this.player_mode === "native") this.native_audio_instance?.pause();
+        if (this.player_mode === "youtube") this.yt_player_instance?.pauseVideo?.();
+        this.is_playing = false;
+      }
+
+      this.active_context = target_context;
+      this.playback_position = target_context === "podcast"
+        ? (Number(this.podcast_playback_position) || 0)
+        : (Number(this.music_playback_position) || 0);
+
+      if (target_context === "podcast" && this.current_episode) {
+        if (auto_play) {
+          await this.play_episode(this.current_episode, { start_seconds: this.podcast_playback_position, force_restart: true });
+        } else {
+          this._refresh_media_session(this.current_episode, false);
+          this.syncState();
+        }
+      } else if (target_context === "music" && this.current_music) {
+        if (auto_play) {
+          const resume_at = this.music_playback_position;
+          await this.play_track(this.current_music, this.current_playlist, { force_restart: true });
+          if (resume_at > 1) this.seek_to(resume_at);
+        } else {
+          this._refresh_media_session(this.current_music, false);
+          this.syncState();
+        }
+      } else {
+        this.syncState();
+      }
+    },
+
+    set_playback_rate(rate) {
+      const clamped = Math.round(Math.min(2.5, Math.max(0.5, Number(rate) || 1.0)) * 100) / 100;
+      this.podcast_playback_rate = clamped;
+      this._apply_active_playback_rate();
+      this._update_media_session_position();
+      this.syncState();
+    },
+
+    skip_relative(delta_seconds) {
+      const duration = this.get_duration();
+      const current = this.get_current_time();
+      const target = Math.max(0, duration > 0 ? Math.min(duration, current + Number(delta_seconds || 0)) : current + Number(delta_seconds || 0));
+      this.seek_to(target);
+    },
+
+    set_sleep_timer(modeOrMinutes) {
+      const existing = sleep_timer_handles.get(this.$state);
+      if (existing) {
+        clearTimeout(existing);
+        sleep_timer_handles.delete(this.$state);
+      }
+
+      if (!modeOrMinutes) {
+        this.sleep_timer_mode = null;
+        this.sleep_timer_ends_at = null;
+        return;
+      }
+
+      if (modeOrMinutes === "end_of_episode") {
+        this.sleep_timer_mode = "end_of_episode";
+        this.sleep_timer_ends_at = null;
+        return;
+      }
+
+      const minutes = Math.max(1, Number(modeOrMinutes) || 0);
+      if (!minutes) {
+        this.sleep_timer_mode = null;
+        this.sleep_timer_ends_at = null;
+        return;
+      }
+
+      const ms = minutes * 60 * 1000;
+      this.sleep_timer_mode = "minutes";
+      this.sleep_timer_ends_at = Date.now() + ms;
+      const handle = setTimeout(() => {
+        sleep_timer_handles.delete(this.$state);
+        this.sleep_timer_mode = null;
+        this.sleep_timer_ends_at = null;
+        if (this.is_playing) void this.toggle_play();
+      }, ms);
+      sleep_timer_handles.set(this.$state, handle);
+    },
+
+    add_to_podcast_queue(episode, { front = false } = {}) {
+      if (!episode?.id) return;
+      const clean = { ...episode, kind: "episode" };
+      this.podcast_queue = this.podcast_queue.filter((ep) => ep.id !== clean.id);
+      if (front) this.podcast_queue.unshift(clean);
+      else this.podcast_queue.push(clean);
+      this.syncState();
+    },
+
+    remove_from_podcast_queue(index) {
+      this.podcast_queue.splice(index, 1);
+      this.syncState();
+    },
+
+    set_podcast_queue(episodes) {
+      this.podcast_queue = Array.isArray(episodes) ? episodes.map((ep) => ({ ...ep, kind: "episode" })) : [];
+      this.syncState();
+    },
+
+    async play_from_podcast_queue(index) {
+      if (index < 0 || index >= this.podcast_queue.length) return;
+      if (this.current_episode) this.podcast_played_history.push(this.current_episode);
+      const [target] = this.podcast_queue.splice(index, 1);
+      await this.play_episode(target);
+      this.syncState();
+    },
+
+    set_autoplay_music_radio(enabled) {
+      this.autoplay_music_radio = !!enabled;
+      if (!this.autoplay_music_radio) this.radio_seed_track = null;
+      this.syncState();
+    },
+
+    async toggle_music_radio({ seed_track = null } = {}) {
+      const next = !this.autoplay_music_radio;
+      this.set_autoplay_music_radio(next);
+
+      try {
+        useAppStore().showToast?.({
+          message: next
+            ? "Rádio Infinita ativada — músicas parecidas continuarão tocando ao fim da fila."
+            : "Rádio Infinita desativada.",
+          type: "info",
+        });
+      } catch { /* store opcional */ }
+
+      if (next && this.active_context === "music" && this.queue.length === 0) {
+        const seed = seed_track || this.current_music;
+        if (seed?.youtube_id && !String(seed.youtube_id).startsWith("upload:")) {
+          try {
+            const related = await useDiscoveryStore().fetchRadioUpNext(seed.youtube_id, { limit: 15 });
+            if (related?.length) {
+              const seen = new Set([seed.youtube_id]);
+              this.queue = related.filter((item) => item?.youtube_id && !seen.has(item.youtube_id));
+              this.radio_seed_track = seed;
+              this.syncState();
+            }
+          } catch { /* preenchimento silencioso opcional */ }
+        }
+      }
+      return next;
+    },
+
+    set_autoplay_podcast_inbox(enabled) {
+      this.autoplay_podcast_inbox = !!enabled;
+      this.syncState();
+    },
+
+    async start_music_radio(seed_track = null) {
+      let seed = seed_track || this.current_music;
+      if (!seed || String(seed.youtube_id || "").startsWith("upload:")) return [];
+      const discovery = useDiscoveryStore();
+      if (!seed.youtube_id && seed.title) {
+        seed = await discovery.resolveTrack(seed);
+      }
+      if (!seed?.youtube_id) {
+        try {
+          useAppStore().showToast?.({ message: "Não foi possível iniciar a rádio a partir desta faixa.", type: "error" });
+        } catch { /* noop */ }
+        return [];
+      }
+      const related = await discovery.fetchRadioUpNext(seed.youtube_id, { limit: 20 });
+      if (!related?.length) {
+        try {
+          useAppStore().showToast?.({ message: "Não encontramos faixas relacionadas agora.", type: "info" });
+        } catch { /* noop */ }
+        return [];
+      }
+      this.autoplay_music_radio = true;
+
+      this.radio_seed_track = seed;
+      this.current_playlist = null;
+      const seen = new Set([seed.youtube_id]);
+      const fresh_queue = related
+        .filter((item) => {
+          if (!item?.youtube_id || seen.has(item.youtube_id)) return false;
+          seen.add(item.youtube_id);
+          return true;
+        })
+        .map((item) => ({ ...item, is_suggested: true }));
+
+      this.queue = fresh_queue;
+      if (!this.current_music || this.current_music.youtube_id !== seed.youtube_id || this.active_context !== "music") {
+        await this.play_track(seed, null, { force_restart: true, preserve_radio_seed: true });
+      } else if (!this.is_playing) {
+        await this.toggle_play();
+      }
+      this.syncState();
+      return fresh_queue;
+    },
+
     setCurrentPlaylist(playlist) {
       this.current_playlist = playlist;
     },
 
     async toggle_play() {
-      if (!this.current_music) return;
+      const media = this.active_media;
+      if (!media) return;
       if (this.normalization_enabled || this.audio_settings.enabled) this._get_normalizer().warmup();
 
       this.update_playback_position(this.get_current_time(), { force_sync: true });
@@ -931,10 +1389,13 @@ export const usePlayerStore = defineStore("player", {
       const should_play = this.is_playing;
       if (!should_play) {
         record_player_event("toggle_play:pause", { mode: this.player_mode });
-        void this._listening_event('pause');
+        if (this.active_context === "music") void this._listening_event("pause");
+        if (this.active_context === "podcast" && this.current_episode) {
+          void this._persist_episode_progress(this.current_episode, this.get_current_time(), { force: true });
+        }
       }
 
-      if (should_play && this.player_mode === "youtube") {
+      if (should_play && this.active_context === "music" && this.player_mode === "youtube" && this.current_music) {
         try {
           const blob = await radioRepository.getTrackBlob(this.current_music.local_id);
 
@@ -959,11 +1420,12 @@ export const usePlayerStore = defineStore("player", {
         }
       }
 
-      this._refresh_media_session(this.current_music, should_play);
+      this._refresh_media_session(media, should_play);
       this._ensure_audio_instance();
 
       if (this.player_mode === "native") {
         if (this.native_audio_instance.src) {
+          this._apply_active_playback_rate();
           if (should_play) {
             this.native_audio_instance
               .play()
@@ -971,11 +1433,18 @@ export const usePlayerStore = defineStore("player", {
           } else {
             this.native_audio_instance.pause();
           }
+        } else if (should_play && this.active_context === "podcast" && this.current_episode) {
+          await this.play_episode(this.current_episode, { start_seconds: this.podcast_playback_position, force_restart: true });
+          return;
         }
       } else if (this.player_mode === "youtube") {
         if (this.yt_player_instance?.playVideo) {
-          if (should_play) this.yt_player_instance.playVideo();
-          else this.yt_player_instance.pauseVideo();
+          if (should_play) {
+            this._apply_active_playback_rate();
+            this.yt_player_instance.playVideo();
+          } else {
+            this.yt_player_instance.pauseVideo();
+          }
         }
 
         if (should_play) {
@@ -983,6 +1452,12 @@ export const usePlayerStore = defineStore("player", {
         } else {
           this.native_audio_instance.pause();
         }
+      } else if (should_play && this.active_context === "podcast" && this.current_episode) {
+        await this.play_episode(this.current_episode, { start_seconds: this.podcast_playback_position, force_restart: true });
+        return;
+      } else if (should_play && this.active_context === "music" && this.current_music) {
+        await this.play_track(this.current_music, this.current_playlist, { force_restart: true });
+        return;
       }
       this._update_media_session_position();
     },
@@ -1022,6 +1497,50 @@ export const usePlayerStore = defineStore("player", {
     },
 
     async next({ completed = false } = {}) {
+      if (completed && this.sleep_timer_mode === "end_of_episode") {
+        this.set_sleep_timer(null);
+        if (this.active_context === "podcast" && this.current_episode) {
+          await this._persist_episode_progress(this.current_episode, 0, { status: "completed", force: true });
+        } else {
+          await this._finish_listening("completed");
+        }
+        this.is_playing = false;
+        this.syncState();
+        return;
+      }
+
+      if (this.active_context === "podcast") {
+        if (this.current_episode) {
+          if (completed) {
+            await this._persist_episode_progress(this.current_episode, 0, { status: "completed", force: true });
+          } else {
+            await this._persist_episode_progress(this.current_episode, this.get_current_time(), { force: true });
+          }
+        }
+
+        if (this.podcast_queue.length === 0 && this.autoplay_podcast_inbox) {
+          const podcasts = usePodcastsStore();
+          const candidate = podcasts.inbox.find((ep) => {
+            if (!ep || ep.id === this.current_episode?.id) return false;
+            const prog = podcasts.progressFor(ep.id);
+            return prog?.status !== "completed" && prog?.status !== "archived";
+          });
+          if (candidate) this.podcast_queue.push({ ...candidate, kind: "episode" });
+        }
+
+        if (this.podcast_queue.length === 0) {
+          this.is_playing = false;
+          this.syncState();
+          return;
+        }
+
+        if (this.current_episode) this.podcast_played_history.push(this.current_episode);
+        const next_episode = this.podcast_queue.shift();
+        await this.play_episode(next_episode);
+        this.syncState();
+        return;
+      }
+
       await this._finish_listening(completed ? 'completed' : 'skipped');
       let force_restart = false;
 
@@ -1033,6 +1552,24 @@ export const usePlayerStore = defineStore("player", {
         }
       }
 
+      if (this.queue.length === 0 && this.autoplay_music_radio && this.current_music?.youtube_id && !String(this.current_music.youtube_id).startsWith("upload:")) {
+        try {
+          const discovery = useDiscoveryStore();
+          const related = await discovery.fetchRadioUpNext(this.current_music.youtube_id, { limit: 15 });
+          const played_ids = new Set([
+            this.current_music.youtube_id,
+            ...this.played_history.slice(-20).map((t) => t?.youtube_id).filter(Boolean),
+          ]);
+          const candidates = (related || []).filter((t) => t?.youtube_id && !played_ids.has(t.youtube_id));
+          if (candidates.length) {
+            this.queue = candidates;
+            this.radio_seed_track = this.radio_seed_track || this.current_music;
+          }
+        } catch (error) {
+          console.warn("[PlayerStore] Falha ao buscar Rádio Infinita:", error);
+        }
+      }
+
       if (this.queue.length === 0) {
         this.is_playing = false;
         this.syncState();
@@ -1041,11 +1578,24 @@ export const usePlayerStore = defineStore("player", {
 
       if (this.current_music) this.played_history.push(this.current_music);
       const next_track = this.queue.shift();
-      await this.play_track(next_track, this.current_playlist, { force_restart });
+      await this.play_track(next_track, this.current_playlist, { force_restart, preserve_radio_seed: true });
       this.syncState();
     },
 
     prev() {
+      if (this.active_context === "podcast") {
+        if (this.get_current_time() > 10) {
+          this.seek_to(0);
+          return;
+        }
+        if (this.podcast_played_history.length === 0) return;
+        if (this.current_episode) this.podcast_queue.unshift(this.current_episode);
+        const prev_ep = this.podcast_played_history.pop();
+        void this.play_episode(prev_ep);
+        this.syncState();
+        return;
+      }
+
       if (this.played_history.length === 0) return;
       if (this.current_music) this.queue.unshift(this.current_music);
       const prev_track = this.played_history.pop();
@@ -1078,8 +1628,9 @@ export const usePlayerStore = defineStore("player", {
     },
 
     get_duration() {
-      if (this.current_music?.duration_seconds)
-        return this.current_music.duration_seconds;
+      const media = this.active_media;
+      if (media?.duration_seconds)
+        return media.duration_seconds;
       if (this.player_mode === "native") return this.native_audio_instance.duration || 0;
       if (this.player_mode === "youtube")
         return this.yt_player_instance?.getDuration() || 0;
@@ -1188,7 +1739,16 @@ export const usePlayerStore = defineStore("player", {
       const position = Number(seconds);
       if (!Number.isFinite(position) || position < 0) return;
 
-      this.playback_position = Math.round(position * 1000) / 1000;
+      const rounded = Math.round(position * 1000) / 1000;
+      this.playback_position = rounded;
+      if (this.active_context === "podcast") {
+        this.podcast_playback_position = rounded;
+        if (this.current_episode) {
+          void this._persist_episode_progress(this.current_episode, rounded, { force: force_sync });
+        }
+      } else {
+        this.music_playback_position = rounded;
+      }
 
       const now = Date.now();
       if (
@@ -1340,9 +1900,31 @@ export const usePlayerStore = defineStore("player", {
         if (prefs && Object.keys(prefs).length > 0) {
           if (prefs.is_shuffle !== undefined) this.is_shuffle = !!prefs.is_shuffle;
           if (["radio_flow", "kadem_nexo", "kadem_health", "kadem_agenda"].includes(prefs.active_app)) this.active_app = prefs.active_app;
+          if (["music", "podcast"].includes(prefs.active_context)) this.active_context = prefs.active_context;
           if (Array.isArray(prefs.queue) && prefs.queue.every(track => track && typeof track === "object")) this.queue = prefs.queue;
+          if (Array.isArray(prefs.podcast_queue) && prefs.podcast_queue.every(ep => ep && typeof ep === "object")) this.podcast_queue = prefs.podcast_queue;
+          if (prefs.podcast_playback_rate !== undefined && Number.isFinite(Number(prefs.podcast_playback_rate))) {
+            this.podcast_playback_rate = Math.min(2.5, Math.max(0.5, Number(prefs.podcast_playback_rate)));
+          }
+          if (prefs.autoplay_music_radio !== undefined) this.autoplay_music_radio = !!prefs.autoplay_music_radio;
+          if (prefs.autoplay_podcast_inbox !== undefined) this.autoplay_podcast_inbox = !!prefs.autoplay_podcast_inbox;
           if (prefs.playback_position !== undefined) {
             this.playback_position = Math.max(0, Number(prefs.playback_position) || 0);
+            if (this.active_context === "music") this.music_playback_position = this.playback_position;
+          }
+
+          // Restaura episódio de podcast se houver
+          if (prefs.podcast_current_episode_id) {
+            const podcasts = usePodcastsStore();
+            const ep = podcasts.inbox.find((item) => item.id === prefs.podcast_current_episode_id)
+              || podcasts.in_progress.find((item) => item.id === prefs.podcast_current_episode_id)
+              || this.podcast_queue.find((item) => item.id === prefs.podcast_current_episode_id)
+              || null;
+            if (ep) {
+              this.current_episode = ep;
+              const prog = podcasts.progressFor(ep.id);
+              if (prog?.position_seconds) this.podcast_playback_position = Number(prog.position_seconds) || 0;
+            }
           }
 
           // Restaura Playlist
@@ -1430,14 +2012,25 @@ export const usePlayerStore = defineStore("player", {
       }
 
       const sanitizedQueue = this.queue.map(({ audio_blob: _audio_blob, ...rest }) => rest);
+      const sanitizedPodcastQueue = (this.podcast_queue || []).map(({ audio_blob: _audio_blob, ...rest }) => rest);
+
+      const persistedEpisodeId = isPersistedEpisodeId(this.current_episode?.id)
+        ? this.current_episode.id
+        : null;
 
       const payload = {
         active_app: this.active_app,
+        active_context: this.active_context,
         is_shuffle: this.is_shuffle,
-        playback_position: this.playback_position,
+        playback_position: this.active_context === "music" ? this.playback_position : this.music_playback_position,
         current_playlist_id: plId,
         current_track_id: trId,
         queue: sanitizedQueue,
+        podcast_current_episode_id: persistedEpisodeId,
+        podcast_queue: sanitizedPodcastQueue,
+        podcast_playback_rate: this.podcast_playback_rate,
+        autoplay_music_radio: this.autoplay_music_radio,
+        autoplay_podcast_inbox: this.autoplay_podcast_inbox,
       };
 
       try {
@@ -1448,6 +2041,7 @@ export const usePlayerStore = defineStore("player", {
     }, 2000),
 
     clearState() {
+      this.set_sleep_timer(null);
       void this.stop_listening_tracking();
       this._reset_native_player();
       normalization_runtime(this).normalizer?.dispose();
@@ -1458,6 +2052,7 @@ export const usePlayerStore = defineStore("player", {
         console.warn("[PlayerStore] Falha ao parar player do YouTube (instância já destruída).", error);
       }
       this.played_history = [];
+      this.podcast_played_history = [];
       this.is_initialized = false;
       this.is_player_ready = false;
       this.is_playing = false;
@@ -1471,11 +2066,20 @@ export const usePlayerStore = defineStore("player", {
   localPersist: {
     separate: ["playback_position"],
     pick: [
+      "active_context",
       "current_music",
       "current_playlist",
       "viewed_playlist_id",
       "queue",
       "played_history",
+      "current_episode",
+      "podcast_queue",
+      "podcast_played_history",
+      "podcast_playback_position",
+      "podcast_playback_rate",
+      "music_playback_position",
+      "autoplay_music_radio",
+      "autoplay_podcast_inbox",
       "playback_position",
       "is_shuffle",
       "active_app",
@@ -1491,13 +2095,19 @@ export const usePlayerStore = defineStore("player", {
       deserialize: (value) => JSON.parse(value),
     },
     afterHydrate: (ctx) => {
+      if (!["music", "podcast"].includes(ctx.store.active_context)) ctx.store.active_context = "music";
       ctx.store.queue = Array.isArray(ctx.store.queue) ? ctx.store.queue.filter(track => track && typeof track === 'object' && !Array.isArray(track)) : [];
       ctx.store.played_history = Array.isArray(ctx.store.played_history) ? ctx.store.played_history.filter(track => track && typeof track === 'object' && !Array.isArray(track)) : [];
+      ctx.store.podcast_queue = Array.isArray(ctx.store.podcast_queue) ? ctx.store.podcast_queue.filter(ep => ep && typeof ep === 'object' && !Array.isArray(ep)) : [];
+      ctx.store.podcast_played_history = Array.isArray(ctx.store.podcast_played_history) ? ctx.store.podcast_played_history.filter(ep => ep && typeof ep === 'object' && !Array.isArray(ep)) : [];
+      ctx.store.podcast_playback_rate = Math.min(2.5, Math.max(0.5, Number(ctx.store.podcast_playback_rate) || 1.0));
       if (![null, 'radio_flow', 'kadem_nexo', 'kadem_health', 'kadem_agenda'].includes(ctx.store.active_app)) ctx.store.active_app = null;
       if (!ctx.store.active_app_tabs || typeof ctx.store.active_app_tabs !== 'object' || Array.isArray(ctx.store.active_app_tabs)) ctx.store.active_app_tabs = {};
       ctx.store.is_playing = false;
       ctx.store.is_loading = false;
       ctx.store.current_audio_url = null;
+      ctx.store.sleep_timer_mode = null;
+      ctx.store.sleep_timer_ends_at = null;
 
       ctx.store.volume = DEFAULT_PLAYER_VOLUME;
 

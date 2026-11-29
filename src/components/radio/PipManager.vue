@@ -19,6 +19,7 @@ import system_icon from "@/assets/images/icons/system.png";
 import background_image_src from "@/assets/images/fundo-auth.webp";
 import kadem_default_music from "@/assets/images/kadem-default-music.jpg";
 import { decode_html_entities } from "@/utils/string_helpers";
+import { api } from "@/plugins/api";
 
 export default {
   name: "PipPlayer",
@@ -153,8 +154,19 @@ export default {
         else this.redraw_pip();
       };
       const is_remote_cover = cover_url !== kadem_default_music && /^https?:/i.test(cover_url);
-      const separator = cover_url.includes("?") ? "&" : "?";
-      image.src = is_remote_cover ? `${cover_url}${separator}pip_request=true` : cover_url;
+      if (is_remote_cover) {
+        const is_already_proxied = cover_url.includes("/system/proxy-image");
+        const is_yt_thumb = /(?:img\.youtube\.com|i\.ytimg\.com)/i.test(cover_url);
+        if (!is_already_proxied && !is_yt_thumb) {
+          const apiBase = String(api.defaults?.baseURL || "/api").replace(/\/+$/, "");
+          image.src = `${apiBase}/system/proxy-image?url=${encodeURIComponent(cover_url)}`;
+        } else {
+          const separator = cover_url.includes("?") ? "&" : "?";
+          image.src = `${cover_url}${separator}pip_request=true`;
+        }
+      } else {
+        image.src = cover_url;
+      }
       this.redraw_pip();
     },
     force_frame_update() {

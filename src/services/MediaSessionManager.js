@@ -10,17 +10,20 @@ class MediaSessionManager {
   }
 
   /**
-   * Define os metadados da música atual (Título, Artista, Capa).
-   * @param {Object} music - Objeto da música (deve conter title, channel/artist, thumbnail).
+   * Define os metadados da mídia atual (Título, Artista/Show, Capa).
+   * @param {Object} media - Objeto da mídia (music ou episode).
+   * @param {String} mode - Modo efetivo de reprodução ("native", "youtube", "tap", "unknown").
+   * @param {String} _context - Contexto da mídia ("music" ou "podcast").
    */
-  set_metadata(music, mode = "unknown") {
-    if (!this.has_media_session || !music) return;
+  set_metadata(media, mode = "unknown", _context = "music") {
+    if (!this.has_media_session || !media) return;
 
+    const thumbnail = media.thumbnail_url || media.thumbnail;
     // Garante que a imagem esteja em uma estrutura aceita ou usa uma vazia
-    const artwork = music.thumbnail
+    const artwork = thumbnail
       ? [
         {
-          src: music.thumbnail,
+          src: thumbnail,
           sizes: "512x512",
           type: "image/png",
         },
@@ -28,8 +31,8 @@ class MediaSessionManager {
       : [];
 
     navigator.mediaSession.metadata = new MediaMetadata({
-      title: music.title || "Kadem Player",
-      artist: music.channel || music.artist || "Desconhecido",
+      title: media.title || "Kadem Player",
+      artist: media.show_title || media.channel || media.artist || "Desconhecido",
       // O Genos reconhece a sessão de mídia do Kadem por este álbum (services/genosRemote.js).
       // "tap": o Android bloqueou o início sozinho e falta um toque em play; o Genos lê isso e avisa por voz.
       album: mode === "native" || mode === "youtube" || mode === "tap" ? `Kadem Queue · ${mode}` : "Kadem Queue",
@@ -59,6 +62,8 @@ class MediaSessionManager {
       ["previoustrack", handlers.onPrev],
       ["nexttrack", handlers.onNext],
       ["seekto", handlers.onSeek],
+      ["seekbackward", handlers.onSeekBackward],
+      ["seekforward", handlers.onSeekForward],
     ];
 
     action_map.forEach(([action, handler]) => {

@@ -241,21 +241,22 @@ export default {
 
 <style scoped>
 .lyrics-modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
+  position: absolute;
+  inset: 0;
   width: 100%;
-  height: calc(100% - 108px);
-  z-index: 2500;
+  height: 100%;
+  z-index: 40;
   display: flex;
   justify-content: center;
+  overflow: hidden;
 }
 
 .lyrics-modal-content {
-  width: calc(100% - 42px);
+  width: 100%;
   height: 100%;
+  min-height: 0;
   border-radius: var(--radius-lg);
-  padding: var(--space-6);
+  padding: var(--space-5) var(--space-6);
   display: flex;
   flex-direction: column;
   box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.1);
@@ -432,10 +433,6 @@ export default {
   .lyrics-modal-content {
     width: 100%;
     border-radius: 0;
-  }
-
-  .lyrics-modal-overlay {
-    height: calc(100% - 163px);
   }
 }
 </style>

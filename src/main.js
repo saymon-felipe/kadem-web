@@ -190,6 +190,21 @@ import {
   faChartLine,
   faFileLines,
   faBuildingColumns,
+  faPodcast,
+  faCompass,
+  faBookmark,
+  faRotateLeft,
+  faRotateRight,
+  faInfinity,
+  faRss,
+  faHeadphones,
+  faFire,
+  faCheckDouble,
+  faUserPlus,
+  faUserCheck,
+  faInbox,
+  faBars,
+  faChevronUp,
 } from '@fortawesome/free-solid-svg-icons';
 
 library.add(
@@ -349,6 +364,21 @@ library.add(
   faChartLine,
   faFileLines,
   faBuildingColumns,
+  faPodcast,
+  faCompass,
+  faBookmark,
+  faRotateLeft,
+  faRotateRight,
+  faInfinity,
+  faRss,
+  faHeadphones,
+  faFire,
+  faCheckDouble,
+  faUserPlus,
+  faUserCheck,
+  faInbox,
+  faBars,
+  faChevronUp,
 );
 
 import KademTabs from '@/components/ui/KademTabs.vue';

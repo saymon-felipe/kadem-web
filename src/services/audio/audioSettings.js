@@ -10,6 +10,7 @@ export const AUDIO_PRESETS = [
   { id: 'voice', label: 'Voz em destaque', bands: { bass: -3, mid: 4, treble: -2 }, night_mode: false },
   { id: 'bright', label: 'Mais brilho', bands: { bass: -1, mid: 0, treble: 4 }, night_mode: false },
   { id: 'night', label: 'Noturno', bands: { bass: -3, mid: 2, treble: -2 }, night_mode: true },
+  { id: 'podcast', label: 'Podcast (Voz + Conforto)', bands: { bass: -4, mid: 4, treble: -1 }, night_mode: true },
 ];
 
 export function default_audio_settings() {

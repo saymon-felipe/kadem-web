@@ -1,6 +1,7 @@
 import { watch } from "vue";
 import { usePlayerStore } from "@/stores/player";
 import { useRadioStore } from "@/stores/radio";
+import { usePodcastsStore } from "@/stores/podcasts";
 import { useWindowStore } from "@/stores/windows";
 import { useRadioInsightsStore } from '@/stores/radioInsights';
 
@@ -12,6 +13,7 @@ const RADIO_FLOW_WINDOW = {
 
 const player_store = () => usePlayerStore();
 const radio_store = () => useRadioStore();
+const podcasts_store = () => usePodcastsStore();
 const window_store = () => useWindowStore();
 
 const state_snapshot = () => {
@@ -19,12 +21,16 @@ const state_snapshot = () => {
   const radio = radio_store();
 
   return {
+    active_context: player.active_context,
+    active_media: player.active_media,
     current_music: player.current_music,
+    current_episode: player.current_episode,
     current_reaction: useRadioInsightsStore().reactionFor(player.current_music),
     current_playlist: player.current_playlist,
     is_playing: player.is_playing,
     is_loading: player.is_loading,
     playback_position: player.playback_position,
+    podcast_playback_rate: player.podcast_playback_rate,
     duration: player.get_duration(),
     volume: player.volume,
     normalization_enabled: player.normalization_enabled,
@@ -37,6 +43,7 @@ const state_snapshot = () => {
     audio_settings_detail: player.audio_settings_detail,
     is_shuffle: player.is_shuffle,
     queue: [...player.queue],
+    podcast_queue: [...(player.podcast_queue || [])],
     playlists: [...radio.playlists],
   };
 };
@@ -79,7 +86,7 @@ export const radioFlowApi = {
 
   async play() {
     const player = player_store();
-    if (!player.current_music || player.is_playing) return !!player.is_playing;
+    if (!player.active_media || player.is_playing) return !!player.is_playing;
 
     const is_ready = await player.wait_for_player_ready();
     if (!is_ready || player.is_playing) return !!player.is_playing;
@@ -144,6 +151,93 @@ export const radioFlowApi = {
 
   play_track(track, playlist = null, options = {}) {
     return player_store().play_track(track, playlist, options);
+  },
+
+  play_episode(episode, options = {}) {
+    return player_store().play_episode(episode, options);
+  },
+
+  async play_podcast(show, { episode_id = null, resume = true } = {}) {
+    const podcasts = podcasts_store();
+    const showId = show?.show_id || show?.id;
+    if (!showId) return null;
+    const detail = await podcasts.loadShowDetail(showId);
+    const episodes = detail?.episodes || [];
+    if (!episodes.length) return null;
+
+    let target = episode_id ? episodes.find((ep) => ep.id === episode_id) : null;
+    if (!target && resume) {
+      target = episodes.find((ep) => podcasts.progressFor(ep.id)?.status === "in_progress")
+        || episodes.find((ep) => podcasts.progressFor(ep.id)?.status !== "completed")
+        || episodes[0];
+    }
+    target = target || episodes[0];
+    const remaining = episodes.filter((ep) => ep.id !== target.id && podcasts.progressFor(ep.id)?.status !== "completed").slice(0, 15);
+    await player_store().play_episode(target, {
+      queue: remaining,
+      show_rate: show?.default_playback_rate || null,
+    });
+    return target;
+  },
+
+  resume_context(context) {
+    return player_store().switch_context(context, { auto_play: true });
+  },
+
+  async play_podcast_inbox() {
+    const podcasts = podcasts_store();
+    if (!podcasts.inbox.length) await podcasts.loadLocal();
+    const candidates = podcasts.inbox.filter((ep) => {
+      const prog = podcasts.progressFor(ep.id);
+      return prog?.status !== "completed" && prog?.status !== "archived";
+    });
+    if (!candidates.length) return null;
+    const [first, ...rest] = candidates;
+    await player_store().play_episode(first, { queue: rest.slice(0, 20) });
+    return first;
+  },
+
+  start_radio(seed_track = null) {
+    return player_store().start_music_radio(seed_track);
+  },
+
+  skip_relative(delta_seconds) {
+    return player_store().skip_relative(delta_seconds);
+  },
+
+  set_playback_rate(rate) {
+    return player_store().set_playback_rate(rate);
+  },
+
+  set_sleep_timer(modeOrMinutes) {
+    return player_store().set_sleep_timer(modeOrMinutes);
+  },
+
+  podcast_queue: {
+    add(episode, options) {
+      return player_store().add_to_podcast_queue(episode, options);
+    },
+    remove(index) {
+      return player_store().remove_from_podcast_queue(index);
+    },
+    replace(episodes) {
+      return player_store().set_podcast_queue(episodes);
+    },
+    clear() {
+      return player_store().set_podcast_queue([]);
+    },
+  },
+
+  podcasts: {
+    load_local() {
+      return podcasts_store().loadLocal();
+    },
+    refresh() {
+      return podcasts_store().pullState();
+    },
+    sync(options) {
+      return podcasts_store().syncFeeds(options);
+    },
   },
 
   set_reaction(track, reaction) {

@@ -3,6 +3,7 @@ import { radioFlowApi } from "@/services/radioFlowApi";
 import { radioRepository } from "@/services/localData";
 import { usePlayerStore } from "@/stores/player";
 import { useRadioStore } from "@/stores/radio";
+import { usePodcastsStore } from "@/stores/podcasts";
 import { useRadioInsightsStore } from "@/stores/radioInsights";
 import { useUtilsStore } from "@/stores/utils";
 import { GENOS_KEY_STORAGE, authorize_scopes, has_scopes } from "@/services/genosAccess";
@@ -10,7 +11,9 @@ import {
   is_liked_playlist_request,
   is_requested_track_playing,
   match_downloaded_track,
+  match_episode,
   match_playlist,
+  match_podcast,
   match_track,
 } from "@/utils/genos_command";
 
@@ -153,7 +156,67 @@ export const genosRemote = {
     if (command.shuffle) radioFlowApi.set_shuffle(true);
     if (player.is_playing) await radioFlowApi.pause();
 
-    if (command.kind === "playlist") {
+    if (command.kind === "resume") {
+      const targetContext = command.context === "podcast" ? "podcast" : "music";
+      if (targetContext === "podcast") {
+        const podcasts = usePodcastsStore();
+        if (!podcasts.subscriptions.length && !podcasts.inbox.length) await radioFlowApi.podcasts.load_local();
+        if (!player.current_episode && podcasts.in_progress.length) {
+          const ep = podcasts.in_progress[0];
+          requestedYoutubeId = ep.youtube_id || ep.id;
+          await radioFlowApi.play_episode(ep);
+        } else if (player.current_episode) {
+          requestedYoutubeId = player.current_episode.youtube_id || player.current_episode.id;
+          await radioFlowApi.resume_context("podcast");
+        } else {
+          const started = await radioFlowApi.play_podcast_inbox();
+          if (!started) return { ok: false, reason: "podcast_empty" };
+          requestedYoutubeId = started.youtube_id || started.id;
+        }
+      } else {
+        if (!player.current_music) return { ok: false, reason: "not_found" };
+        requestedYoutubeId = player.current_music.youtube_id || "";
+        await radioFlowApi.resume_context("music");
+      }
+    } else if (command.kind === "podcast_inbox") {
+      const podcasts = usePodcastsStore();
+      if (!podcasts.inbox.length) await radioFlowApi.podcasts.load_local();
+      if (!podcasts.inbox.length && online()) await radioFlowApi.podcasts.refresh().catch(() => {});
+      const started = await radioFlowApi.play_podcast_inbox();
+      if (!started) return { ok: false, reason: "podcast_empty" };
+      requestedYoutubeId = started.youtube_id || started.id;
+    } else if (command.kind === "podcast") {
+      const podcasts = usePodcastsStore();
+      if (!podcasts.subscriptions.length) await radioFlowApi.podcasts.load_local();
+      if (!podcasts.subscriptions.length && online()) await radioFlowApi.podcasts.refresh().catch(() => {});
+      const show = match_podcast(podcasts.subscriptions, command.name);
+      if (!show) return { ok: false, reason: "podcast_not_found" };
+      const started = await radioFlowApi.play_podcast(show);
+      if (!started) return { ok: false, reason: "podcast_empty", name: show.title };
+      requestedYoutubeId = started.youtube_id || started.id;
+    } else if (command.kind === "episode") {
+      const podcasts = usePodcastsStore();
+      if (!podcasts.inbox.length) await radioFlowApi.podcasts.load_local();
+      if (!podcasts.inbox.length && online()) await radioFlowApi.podcasts.refresh().catch(() => {});
+      const ep = match_episode([...podcasts.in_progress, ...podcasts.inbox, ...podcasts.saved], command.name);
+      if (!ep) return { ok: false, reason: "episode_not_found" };
+      requestedYoutubeId = ep.youtube_id || ep.id;
+      await radioFlowApi.play_episode(ep);
+    } else if (command.kind === "radio") {
+      const targetSeed = command.name === "current" ? player.current_music : null;
+      if (targetSeed) {
+        const queued = await radioFlowApi.start_radio(targetSeed);
+        if (!queued?.length) return { ok: false, reason: "radio_failed" };
+        requestedYoutubeId = player.current_music?.youtube_id || "";
+      } else {
+        if (!online()) return { ok: false, reason: "offline_not_found" };
+        const { data } = await api.get("/radio/search", { params: { q: command.name }, timeout: SEARCH_TIMEOUT_MS });
+        const seed = (data?.items || []).find((item) => item?.youtube_id);
+        if (!seed) return { ok: false, reason: "not_found" };
+        requestedYoutubeId = seed.youtube_id;
+        await radioFlowApi.start_radio(seed);
+      }
+    } else if (command.kind === "playlist") {
       const liked = is_liked_playlist_request(command.name);
       const playlist = liked ? LIKED_PLAYLIST : match_playlist(radio.playlists, command.name);
       if (!playlist) return { ok: false, reason: "playlist_not_found" };
@@ -218,7 +281,7 @@ export const genosRemote = {
 
     const outcome = await this._await_playback(player, requestedYoutubeId);
     if (!outcome.ok) return outcome;
-    return { ok: true, title: player.current_music?.title || "" };
+    return { ok: true, title: player.active_media?.title || player.current_music?.title || "" };
   },
 
   /**
