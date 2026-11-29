@@ -1,5 +1,10 @@
 <template>
-  <div ref="panel" class="receipt-filter-panel">
+  <div
+    ref="panel"
+    class="receipt-filter-panel"
+    :class="{ 'with-primary-filter': $slots.primary, 'is-compact': compact }"
+  >
+    <slot name="primary" />
     <template v-if="compact">
       <div class="filter-trigger-row">
         <button
@@ -75,6 +80,18 @@ export default {
 <style scoped>
 .receipt-filter-panel {
   min-width: 0;
+}
+
+.with-primary-filter {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  align-items: end;
+  gap: var(--space-3);
+}
+
+.with-primary-filter.is-compact {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
 }
 
 .filters-surface {

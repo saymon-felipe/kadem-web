@@ -1,13 +1,14 @@
 <template>
   <section class="panel">
-    <div class="panel-title">
-      <div class="title-with-badge">
+    <header class="panel-title">
+      <div class="panel-heading">
         <h3>Movimentos</h3>
-        <span v-if="transactions.length > 0" class="count-pill">
+        <span class="transaction-count" aria-live="polite">
           {{ transactions.length }} {{ transactions.length === 1 ? 'lançamento' : 'lançamentos' }}
         </span>
       </div>
       <button
+        type="button"
         class="ai-action-btn"
         :disabled="!canUseAi || categorizingAi"
         :title="!canUseAi ? 'Disponível no plano PRO' : 'Categorizar lançamentos pendentes com IA'"
@@ -16,7 +17,7 @@
         <font-awesome-icon :icon="categorizingAi ? 'circle-notch' : 'wand-magic-sparkles'" :spin="categorizingAi" class="ai-btn-icon" />
         <span>{{ categorizingAi ? "Categorizando..." : "Categorizar IA" }}</span>
       </button>
-    </div>
+    </header>
     <div class="transaction-tools">
       <NexoCsvImportCard
         :is-paid-plan="isPaidPlan"
@@ -36,54 +37,59 @@
         @reset="$emit('reset-csv')"
         @confirm="$emit('confirm-csv', $event)"
       />
-      <NexoFilterPanel v-slot="{ compact }" title="Filtrar movimentos" :has-filters="hasActiveFilters" :surface="false" show-results-action>
-      <div class="transaction-filters-bar" :class="{ 'in-filter-modal': compact }">
-        <div class="filter-field search-filter">
-          <label for="transaction-search-input">Buscar</label>
-          <div class="input-with-icon">
-            <font-awesome-icon icon="magnifying-glass" class="field-icon" />
-            <input
-              id="transaction-search-input"
-              :value="transactionSearch"
-              type="search"
-              placeholder="Buscar por valor, texto ou descrição..."
-              @input="$emit('update:transactionSearch', $event.target.value)"
-            />
+      <NexoFilterPanel title="Filtrar movimentos" :has-filters="hasActiveFilters" :surface="false" show-results-action>
+        <template #primary>
+          <div class="filter-field">
+            <label :for="searchInputId">Buscar</label>
+            <div class="input-with-icon">
+              <font-awesome-icon icon="magnifying-glass" class="field-icon" />
+              <input
+                :id="searchInputId"
+                :value="transactionSearch"
+                type="search"
+                placeholder="Descrição ou valor"
+                @input="$emit('update:transactionSearch', $event.target.value)"
+              />
+              <button
+                v-if="transactionSearch"
+                type="button"
+                class="clear-search-btn"
+                aria-label="Limpar busca"
+                title="Limpar busca"
+                @click="$emit('update:transactionSearch', '')"
+              >
+                <font-awesome-icon icon="xmark" />
+              </button>
+            </div>
+          </div>
+        </template>
+        <template #default="{ compact }">
+          <div class="transaction-filters-bar" :class="{ 'in-filter-modal': compact }">
+            <div class="filter-field">
+              <span class="filter-label">Categoria</span>
+              <CategoryCombo
+                :model-value="categoryComboValue"
+                :categories="categoryOptions"
+                placeholder="Todas as categorias"
+                clear-option-label="Todas as categorias"
+                clear-option-value=""
+                size="md"
+                @update:modelValue="handleCategoryFilterChange"
+              />
+            </div>
             <button
-              v-if="transactionSearch"
+              v-if="hasActiveFilters"
               type="button"
-              class="clear-search-btn"
-              title="Limpar busca"
-              @click="$emit('update:transactionSearch', '')"
+              class="reset-filters-btn"
+              aria-label="Limpar todos os filtros"
+              title="Limpar todos os filtros"
+              @click="clearAllFilters"
             >
               <font-awesome-icon icon="xmark" />
+              <span>Limpar filtros</span>
             </button>
           </div>
-        </div>
-        <div class="filter-field category-filter">
-          <label>Categoria</label>
-          <CategoryCombo
-            :model-value="categoryComboValue"
-            :categories="categoryOptions"
-            :placeholder="categoryFilterPlaceholder"
-            clear-option-label="Todas as categorias"
-            clear-option-value=""
-            size="md"
-            @update:modelValue="handleCategoryFilterChange"
-          />
-        </div>
-        <div v-if="hasActiveFilters" class="filter-reset-col">
-          <button
-            type="button"
-            class="reset-filters-btn"
-            title="Limpar todos os filtros"
-            @click="clearAllFilters"
-          >
-            <font-awesome-icon icon="xmark" />
-            <span>Limpar filtros</span>
-          </button>
-        </div>
-      </div>
+        </template>
       </NexoFilterPanel>
     </div>
     <p v-if="paymentOriginError" class="payment-origin-error" role="alert">{{ paymentOriginError }}</p>
@@ -114,6 +120,7 @@
 </template>
 
 <script>
+import { useId } from "vue";
 import CategoryCombo from "../CategoryCombo.vue";
 import NexoCsvImportCard from "./NexoCsvImportCard.vue";
 import NexoTransactionsTable from "./NexoTransactionsTable.vue";
@@ -121,6 +128,9 @@ import NexoFilterPanel from "./NexoFilterPanel.vue";
 
 export default {
   name: "NexoTransactionsTab",
+  setup() {
+    return { searchInputId: useId() };
+  },
   components: {
     CategoryCombo,
     NexoCsvImportCard,
@@ -240,9 +250,6 @@ export default {
     categoryComboValue() {
       return this.transactionCategoryFilter || null;
     },
-    categoryFilterPlaceholder() {
-      return "Todas as categorias";
-    },
     hasActiveFilters() {
       return Boolean((this.transactionSearch && this.transactionSearch.trim()) || this.transactionCategoryFilter);
     },
@@ -294,7 +301,8 @@ export default {
   transition:
     background var(--transition-base),
     border-color var(--transition-base);
-  padding: var(--space-6);
+  min-width: 0;
+  padding: clamp(var(--space-2), 2.5cqi, var(--space-6));
 }
 
 .panel-title {
@@ -303,13 +311,12 @@ export default {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-3);
-  margin-bottom: var(--space-5);
+  margin-bottom: var(--space-4);
 }
 
-.title-with-badge {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
+.panel-heading {
+  display: grid;
+  gap: var(--space-1);
 }
 
 .panel-title h3 {
@@ -319,18 +326,14 @@ export default {
   letter-spacing: -0.01em;
 }
 
-.count-pill {
-  font-size: 0.75rem;
+.transaction-count {
+  font-size: var(--fontsize-xs);
   color: var(--text-secondary);
-  background: var(--surface-2);
-  border: 1px solid var(--glass-border);
-  padding: 2px 10px;
-  border-radius: var(--radius-pill);
-  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .ai-action-btn {
-  height: 40px;
+  min-height: 44px;
   border: 1px solid var(--glass-border);
   background: var(--surface-1);
   color: var(--text-primary);
@@ -364,48 +367,32 @@ export default {
 }
 
 .transaction-tools {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-  margin-bottom: var(--space-6);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
 }
 
 .transaction-filters-bar {
-  display: flex;
-  align-items: flex-end;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
   gap: var(--space-3);
-  flex-wrap: wrap;
 }
 
 .transaction-filters-bar.in-filter-modal {
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-4);
-}
-
-.transaction-filters-bar.in-filter-modal .filter-field {
-  flex: none;
-  min-width: 0;
-  width: 100%;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .filter-field {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  min-width: 0;
+  gap: var(--space-1);
 }
 
-.filter-field.search-filter {
-  flex: 1 1 320px;
-  min-width: 240px;
-}
-
-.filter-field.category-filter {
-  flex: 0 1 280px;
-  min-width: 220px;
-}
-
-.filter-field label {
+.filter-field label,
+.filter-label {
   color: var(--text-secondary);
   font-size: 0.72rem;
   font-weight: 700;
@@ -431,8 +418,9 @@ export default {
 
 .input-with-icon input {
   width: 100%;
-  height: 42px !important;
-  min-height: 42px !important;
+  min-width: 0;
+  height: 44px !important;
+  min-height: 44px !important;
   border-radius: var(--radius-sm);
   border: 1px solid var(--glass-border);
   box-shadow: none !important;
@@ -440,12 +428,20 @@ export default {
   color: var(--text-primary);
   padding: 0 34px 0 38px;
   outline: none;
-  font-size: var(--fontsize-sx, 0.875rem);
+  font-size: var(--fontsize-xs);
   box-sizing: border-box;
   transition:
     border-color var(--transition-fast),
     background var(--transition-fast),
     box-shadow var(--transition-fast);
+}
+
+.input-with-icon input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+}
+
+.filter-field :deep(.combo-trigger) {
+  min-height: 44px;
 }
 
 .input-with-icon input:focus {
@@ -476,13 +472,8 @@ export default {
   color: var(--text-primary);
 }
 
-.filter-reset-col {
-  display: flex;
-  align-items: flex-end;
-}
-
 .reset-filters-btn {
-  height: 42px;
+  min-height: 44px;
   padding: 0 var(--space-3);
   border-radius: var(--radius-sm);
   border: 1px dashed var(--glass-border);
@@ -492,10 +483,15 @@ export default {
   font-weight: 600;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--space-2);
   cursor: pointer;
   white-space: nowrap;
   transition: all var(--transition-fast);
+}
+
+.in-filter-modal .reset-filters-btn {
+  justify-self: start;
 }
 
 .reset-filters-btn:hover {
@@ -509,59 +505,10 @@ button:disabled {
   cursor: not-allowed;
 }
 
-@container (max-width: 680px) {
-  .panel {
-    padding: var(--space-4);
-  }
-
-  .transaction-filters-bar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .filter-field.search-filter,
-  .filter-field.category-filter {
-    flex: 1 1 auto;
-    min-width: 0;
-    width: 100%;
-  }
-}
-
-@container (max-width: 480px) {
-  .panel {
-    padding: var(--space-3);
-  }
-
-  .panel-title {
-    margin-bottom: var(--space-3);
-  }
-}
-
-@media (max-width: 680px) {
-  .panel {
-    padding: var(--space-4);
-  }
-
-  .transaction-filters-bar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .filter-field.search-filter,
-  .filter-field.category-filter {
-    flex: 1 1 auto;
-    min-width: 0;
-    width: 100%;
-  }
-}
-
-@media (max-width: 480px) {
-  .panel {
-    padding: var(--space-3);
-  }
-
-  .panel-title {
-    margin-bottom: var(--space-3);
+@container (max-width: 380px) {
+  .input-with-icon input {
+    padding-left: 32px;
+    padding-right: 28px;
   }
 }
 </style>

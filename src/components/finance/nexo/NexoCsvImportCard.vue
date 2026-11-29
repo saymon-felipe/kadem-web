@@ -10,8 +10,9 @@
             <strong>Importar CSV</strong>
             <span v-if="!isPaidPlan" class="pro-tag">PRO</span>
           </div>
-          <span v-if="csvImportFileName" class="csv-filename-pill">
-            <font-awesome-icon icon="receipt" /> {{ csvImportFileName }}
+          <span v-if="csvImportFileName" class="csv-filename-pill" :title="csvImportFileName">
+            <font-awesome-icon icon="receipt" />
+            <span>{{ csvImportFileName }}</span>
           </span>
           <span v-else class="csv-subtitle">Extrato bancário, fatura de cartão ou planilha</span>
         </div>
@@ -34,7 +35,7 @@
           @click="pickFile"
         >
           <font-awesome-icon :icon="!isPaidPlan ? 'lock' : 'file-import'" />
-          <span>{{ csvImportFileName ? 'Trocar arquivo' : 'Selecionar arquivo CSV' }}</span>
+          <span>{{ csvImportFileName ? 'Trocar arquivo' : 'Selecionar CSV' }}</span>
         </button>
       </div>
       <input ref="csvInput" class="visually-hidden" type="file" accept=".csv,text/csv" @change="handleFileChange" />
@@ -210,11 +211,13 @@ export default {
 
 <style scoped>
 .csv-import-card {
+  min-width: 0;
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-md);
   background: var(--surface-1);
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-3) var(--space-4);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   transition:
     background var(--transition-base),
@@ -232,10 +235,12 @@ export default {
 
 .csv-import-header {
   flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
 }
 
 .header-main-info {
   display: flex;
+  flex: 1 1 185px;
   align-items: center;
   gap: var(--space-3);
   min-width: 0;
@@ -307,7 +312,10 @@ export default {
   padding: 2px 10px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--glass-border);
-  max-width: 320px;
+  max-width: min(320px, 100%);
+}
+
+.csv-filename-pill span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -317,7 +325,7 @@ export default {
   border: 1px solid var(--glass-border);
   background: var(--surface-2);
   color: var(--text-primary);
-  height: 40px;
+  min-height: 44px;
   padding: 0 var(--space-4);
   border-radius: var(--radius-sm);
   font-weight: 600;
@@ -358,6 +366,7 @@ export default {
 
 .csv-preview {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
 }
 
@@ -382,17 +391,23 @@ export default {
 .csv-preview-table table {
   width: 100%;
   border-collapse: collapse;
+  table-layout: fixed;
 }
 
 .csv-preview-table td {
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2);
   border-bottom: 1px solid var(--glass-border);
   vertical-align: middle;
 }
 
 .date-cell {
-  white-space: nowrap;
+  width: 27%;
   font-size: var(--fontsize-xs);
+}
+
+.csv-preview-table .right {
+  width: 30%;
+  overflow-wrap: anywhere;
 }
 
 .description-cell {
@@ -501,15 +516,9 @@ button:disabled {
 }
 
 @container (max-width: 700px) {
-  .csv-import-header,
   .csv-preview-summary {
     align-items: stretch;
     flex-direction: column;
-  }
-
-  .header-actions {
-    width: 100%;
-    justify-content: space-between;
   }
 
   .csv-import-actions {
@@ -533,15 +542,9 @@ button:disabled {
 }
 
 @media (max-width: 700px) {
-  .csv-import-header,
   .csv-preview-summary {
     align-items: stretch;
     flex-direction: column;
-  }
-
-  .header-actions {
-    width: 100%;
-    justify-content: space-between;
   }
 
   .csv-import-actions {

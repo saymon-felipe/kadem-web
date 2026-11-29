@@ -72,7 +72,7 @@
       <table>
         <thead>
           <tr>
-            <th class="col-select">
+            <th scope="col" class="col-select">
               <input
                 type="checkbox"
                 class="kadem-checkbox"
@@ -84,12 +84,12 @@
                 @change="toggleSelectAll($event.target.checked)"
               />
             </th>
-            <th class="col-date">Data</th>
-            <th class="col-desc">Descrição</th>
-            <th class="col-cat">Categoria</th>
-            <th class="col-source">Origem</th>
-            <th class="col-amount right">Valor</th>
-            <th class="col-actions right"></th>
+            <th scope="col" class="col-date">Data</th>
+            <th scope="col" class="col-desc">Descrição</th>
+            <th scope="col" class="col-cat">Categoria</th>
+            <th scope="col" class="col-source">Origem</th>
+            <th scope="col" class="col-amount right">Valor</th>
+            <th scope="col" class="col-actions right"><span class="sr-only">Ações</span></th>
           </tr>
         </thead>
         <tbody v-if="paginatedTransactions.length > 0">
@@ -159,6 +159,7 @@
                 <font-awesome-icon v-if="transaction.provider === 'FISCAL_RECEIPT'" icon="receipt" />
                 {{ sourceLabel(transaction) }}
               </span>
+              <small v-if="transaction.is_ignored" class="ignored-label">Ignorado</small>
             </td>
             <td class="col-amount right value-cell">
               <strong :class="transaction.type">{{ formatSignedMoney(transaction) }}</strong>
@@ -218,9 +219,19 @@
       </table>
     </div>
 
-    <!-- Mobile Card View -->
     <div class="mobile-transactions-list">
       <template v-if="paginatedTransactions.length > 0">
+        <label class="card-select-all">
+          <input
+            type="checkbox"
+            class="kadem-checkbox"
+            :checked="allSelected"
+            :indeterminate.prop="someSelected && !allSelected"
+            :disabled="moving"
+            @change="toggleSelectAll($event.target.checked)"
+          />
+          Selecionar todos os movimentos filtrados
+        </label>
         <article
           v-for="transaction in paginatedTransactions"
           :key="transaction.local_id || transaction.id"
@@ -228,29 +239,21 @@
           :class="{ ignored: transaction.is_ignored, 'card-selected': isSelected(transaction) }"
         >
           <div class="card-top-row">
-            <input
-              type="checkbox"
-              class="kadem-checkbox"
-              :checked="isSelected(transaction)"
-              :disabled="moving"
-              aria-label="Selecionar movimento"
-              @change="toggleSelection(transaction, $event.target.checked)"
-            />
+            <label class="card-selection">
+              <input
+                type="checkbox"
+                class="kadem-checkbox"
+                :checked="isSelected(transaction)"
+                :disabled="moving"
+                aria-label="Selecionar movimento"
+                @change="toggleSelection(transaction, $event.target.checked)"
+              />
+            </label>
             <div class="date-badge">
               <strong>{{ formatShortDate(transactionCalendarDate(transaction)) }}</strong>
               <small v-if="timeLabel(transaction)">{{
                 timeLabel(transaction)
               }}</small>
-              <span
-                class="source-tag"
-                :class="[
-                  transaction.source ? transaction.source.toLowerCase() : '',
-                  { 'fiscal-receipt': transaction.provider === 'FISCAL_RECEIPT' },
-                ]"
-              >
-                <font-awesome-icon v-if="transaction.provider === 'FISCAL_RECEIPT'" icon="receipt" />
-                {{ sourceLabel(transaction) }}
-              </span>
             </div>
             <div class="amount-badge">
               <strong :class="transaction.type">{{ formatSignedMoney(transaction) }}</strong>
@@ -265,15 +268,22 @@
 
           <div class="card-main-row">
             <strong class="desc-text">{{ transactionDescription(transaction) }}</strong>
-            <div v-if="shouldShowPaymentOrigin(transaction)" class="payment-origin">
-              <NexoPaymentBadges :transaction="transaction" :credit-cards="creditCards" />
-              <NexoPaymentOriginDropdown
-                v-if="transaction.payment_review_reason && !Number(transaction.is_patrimonial_transfer)"
-                :transaction="transaction"
-                :credit-cards="creditCards"
-                :saving="isSavingPaymentOrigin(transaction)"
-                @select="$emit('select-payment-origin', transaction, $event)"
-              />
+            <div class="payment-origin">
+              <span class="source-tag" :class="{ 'fiscal-receipt': transaction.provider === 'FISCAL_RECEIPT' }">
+                <font-awesome-icon v-if="transaction.provider === 'FISCAL_RECEIPT'" icon="receipt" />
+                {{ sourceLabel(transaction) }}
+              </span>
+              <span v-if="transaction.is_ignored" class="source-tag">Ignorado</span>
+              <template v-if="shouldShowPaymentOrigin(transaction)">
+                <NexoPaymentBadges :transaction="transaction" :credit-cards="creditCards" />
+                <NexoPaymentOriginDropdown
+                  v-if="transaction.payment_review_reason && !Number(transaction.is_patrimonial_transfer)"
+                  :transaction="transaction"
+                  :credit-cards="creditCards"
+                  :saving="isSavingPaymentOrigin(transaction)"
+                  @select="$emit('select-payment-origin', transaction, $event)"
+                />
+              </template>
             </div>
             <small v-if="transactionObservation(transaction)" class="transaction-observation">
               {{ transactionObservation(transaction) }}
@@ -283,23 +293,23 @@
             </small>
           </div>
 
-          <div class="card-category-row">
-            <span v-if="categorizingIds.includes(transaction.id)" class="categorizing-loading-text">
-              <font-awesome-icon icon="circle-notch" spin /> Categorizando...
-            </span>
-            <CategoryCombo
-              v-else
-              :model-value="transaction.category_id"
-              :categories="categories"
-              allow-create
-              size="sm"
-              placeholder="Sem categoria"
-              @update:modelValue="$emit('select-category', transaction, $event)"
-              @create="$emit('create-category-for-transaction', transaction, $event)"
-            />
-          </div>
+          <footer class="card-footer">
+            <div class="card-category">
+              <span v-if="categorizingIds.includes(transaction.id)" class="categorizing-loading-text">
+                <font-awesome-icon icon="circle-notch" spin /> Categorizando...
+              </span>
+              <CategoryCombo
+                v-else
+                :model-value="transaction.category_id"
+                :categories="categories"
+                allow-create
+                size="sm"
+                placeholder="Sem categoria"
+                @update:modelValue="$emit('select-category', transaction, $event)"
+                @create="$emit('create-category-for-transaction', transaction, $event)"
+              />
+            </div>
 
-          <div class="card-bottom-row">
             <div class="row-actions">
               <button class="icon-btn small" :disabled="Boolean(transaction.physical_linked)" :title="transaction.physical_linked ? 'Editar (lançamento vinculado a um movimento do Patrimônio Físico: estorne lá para alterar)' : 'Editar'" @click="$emit('edit', transaction)">
                 <font-awesome-icon icon="pencil" />
@@ -315,7 +325,7 @@
                 <font-awesome-icon icon="trash" />
               </button>
             </div>
-          </div>
+          </footer>
         </article>
       </template>
 
@@ -344,26 +354,28 @@
       </div>
     </div>
 
-    <div v-if="transactions.length > 0" class="table-pagination">
-      <span>{{ pageStart }}-{{ pageEnd }} de {{ transactions.length }}</span>
+    <nav v-if="transactions.length > 0" class="table-pagination" aria-label="Paginação dos movimentos">
+      <span>{{ pageStart }}–{{ pageEnd }} de {{ transactions.length }}</span>
       <div class="pagination-controls">
         <label>
-          <span>Página</span>
+          <span>Por página</span>
           <select v-model.number="pageSize">
             <option v-for="option in pageSizeOptions" :key="option" :value="option">
               {{ option }}
             </option>
           </select>
         </label>
-        <button class="icon-btn small" type="button" :disabled="page <= 1" @click="page -= 1">
-          <font-awesome-icon icon="chevron-left" />
-        </button>
-        <strong>{{ page }} / {{ totalPages }}</strong>
-        <button class="icon-btn small" type="button" :disabled="page >= totalPages" @click="page += 1">
-          <font-awesome-icon icon="chevron-right" />
-        </button>
+        <div class="pagination-navigation">
+          <button class="icon-btn small" type="button" aria-label="Página anterior" :disabled="page <= 1" @click="page -= 1">
+            <font-awesome-icon icon="chevron-left" />
+          </button>
+          <strong aria-live="polite">{{ page }} / {{ totalPages }}</strong>
+          <button class="icon-btn small" type="button" aria-label="Próxima página" :disabled="page >= totalPages" @click="page += 1">
+            <font-awesome-icon icon="chevron-right" />
+          </button>
+        </div>
       </div>
-    </div>
+    </nav>
   </div>
 </template>
 
@@ -581,6 +593,7 @@ export default {
 .bulk-selection-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -616,6 +629,7 @@ export default {
 }
 
 .bulk-month-field-wrap {
+  min-width: 0;
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -630,6 +644,8 @@ export default {
 }
 
 .bulk-month-input {
+  min-width: 0;
+  max-width: 100%;
   height: 36px;
   padding: 0 12px 0 32px;
   border: 1px solid var(--glass-border);
@@ -658,6 +674,7 @@ export default {
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   transition: all var(--transition-fast);
   box-shadow: 0 2px 8px rgba(53, 90, 253, 0.3);
@@ -690,20 +707,9 @@ export default {
 
 /* Coluna de Seleção */
 .col-select {
-  width: 44px;
-  min-width: 44px;
-  max-width: 44px;
+  width: 42px;
   text-align: center;
-  padding-left: 14px;
-  padding-right: 10px;
-}
-
-th.col-select {
-  vertical-align: middle;
-}
-
-td.col-select {
-  vertical-align: middle;
+  padding-inline: var(--space-2);
 }
 
 /* Linha selecionada na tabela desktop */
@@ -749,16 +755,17 @@ tr.row-selected td:first-child {
 }
 
 .table-stack {
+  container: nexo-transactions / inline-size;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
 }
 
 .table-wrap {
-  overflow-x: auto;
+  display: none;
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-md);
   background: var(--surface-0);
-  box-shadow: var(--shadow-card);
   transition:
     background var(--transition-base),
     border-color var(--transition-base);
@@ -767,12 +774,12 @@ tr.row-selected td:first-child {
 table {
   width: 100%;
   border-collapse: collapse;
-  min-width: 820px;
+  table-layout: fixed;
 }
 
 th,
 td {
-  padding: 12px 16px;
+  padding: var(--space-3);
   border-bottom: 1px solid var(--glass-border);
   text-align: left;
   vertical-align: middle;
@@ -785,10 +792,15 @@ th {
   text-transform: uppercase;
   letter-spacing: 0.05em;
   background: var(--surface-1);
-  position: sticky;
-  top: 0;
-  z-index: 1;
   white-space: nowrap;
+}
+
+th:first-child {
+  border-start-start-radius: var(--radius-md);
+}
+
+th:last-child {
+  border-start-end-radius: var(--radius-md);
 }
 
 tbody tr:last-child td {
@@ -799,37 +811,25 @@ tr:hover td {
   background: var(--surface-1);
 }
 
-tr.ignored {
-  opacity: 0.45;
-}
-
 .col-date {
-  width: 120px;
-  min-width: 110px;
-}
-
-.col-desc {
-  min-width: 240px;
+  width: 88px;
 }
 
 .col-cat {
-  width: 240px;
-  min-width: 205px;
+  width: 22%;
 }
 
 .col-source {
-  width: 120px;
-  min-width: 100px;
+  width: 114px;
 }
 
 .col-amount {
-  width: 140px;
-  min-width: 120px;
+  width: 166px;
 }
 
 .col-actions {
-  width: 110px;
-  min-width: 110px;
+  width: 124px;
+  padding-inline: var(--space-2);
 }
 
 .right {
@@ -853,7 +853,7 @@ tr.ignored {
   font-size: 0.88rem;
   color: var(--text-primary);
   line-height: 1.4;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .transaction-observation {
@@ -863,6 +863,7 @@ tr.ignored {
   font-size: var(--fontsize-xs);
   line-height: 1.4;
   white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .transaction-goal {
@@ -871,14 +872,16 @@ tr.ignored {
   color: var(--text-secondary);
   font-size: var(--fontsize-xs);
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
-.value-cell strong {
+.value-cell strong,
+.amount-badge strong {
   display: block;
   font-size: 0.95rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .original-type-label {
@@ -886,7 +889,6 @@ tr.ignored {
   margin-top: 2px;
   color: var(--text-muted);
   font-size: 0.72rem;
-  white-space: nowrap;
 }
 
 .INCOME {
@@ -905,10 +907,22 @@ tr.ignored {
   color: var(--text-secondary);
   font-weight: 600;
   border: 1px solid var(--glass-border);
-  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+
+.ignored .desc-text,
+.ignored .value-cell strong,
+.ignored .amount-badge strong {
+  color: var(--text-secondary);
+}
+
+.ignored-label {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--text-secondary);
+  font-size: var(--fontsize-xs);
 }
 
 .source-tag.fiscal-receipt {
@@ -1008,6 +1022,7 @@ tr.ignored {
 }
 
 .pagination-controls,
+.pagination-navigation,
 .table-pagination {
   display: flex;
   align-items: center;
@@ -1017,12 +1032,24 @@ tr.ignored {
 .table-pagination {
   justify-content: space-between;
   flex-wrap: wrap;
-  padding: var(--space-3) var(--space-2) var(--space-1);
+  padding: var(--space-3) 0 0;
+  border-top: 1px solid var(--glass-border);
+  font-variant-numeric: tabular-nums;
 }
 
-.table-pagination span,
-.table-pagination label span {
+.table-pagination span {
   color: var(--text-secondary);
+  font-size: var(--fontsize-xs);
+}
+
+.pagination-controls {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.pagination-navigation strong {
+  min-width: 4ch;
+  text-align: center;
   font-size: var(--fontsize-xs);
 }
 
@@ -1077,24 +1104,29 @@ tr.ignored {
   color: var(--text-secondary);
 }
 
-.icon-btn:hover {
+.icon-btn:hover:not(:disabled) {
   background: var(--dark-yellow-2);
 }
 
-.icon-btn.small:hover {
+.icon-btn.small:hover:not(:disabled) {
   background: var(--surface-3);
   color: var(--text-primary);
   border-color: var(--glass-border);
 }
 
-.icon-btn.danger:hover {
+.icon-btn.danger:hover:not(:disabled) {
   background: rgba(231, 76, 60, 0.12);
   color: var(--red);
   border-color: transparent;
 }
 
-.icon-btn:active {
+.icon-btn:active:not(:disabled) {
   transform: scale(0.97);
+}
+
+.icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .categorizing-loading-text {
@@ -1107,223 +1139,155 @@ tr.ignored {
 }
 
 .mobile-transactions-list {
-  display: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
 }
 
-.desktop-table-wrap {
-  display: block;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
+.card-select-all,
+.mobile-empty-container {
+  grid-column: 1 / -1;
+}
+
+.card-select-all {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding-inline: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--fontsize-xs);
+  cursor: pointer;
 }
 
 .transaction-mobile-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+  min-width: 0;
+  gap: var(--space-3);
+  padding: var(--space-3);
   background: var(--surface-1);
   border: 1px solid var(--glass-border);
-  border-radius: var(--radius-sm);
-  padding: var(--space-3);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  border-radius: var(--radius-md);
   transition: background var(--transition-fast);
 }
 
-.transaction-mobile-card:hover {
-  background: var(--surface-2);
-}
-
-.transaction-mobile-card.ignored {
-  opacity: 0.45;
+@media (hover: hover) {
+  .transaction-mobile-card:hover:not(.card-selected) {
+    background: var(--surface-2);
+  }
 }
 
 .card-top-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: auto minmax(64px, 1fr) minmax(0, max-content);
+  align-items: start;
   gap: var(--space-2);
+}
+
+.card-selection {
+  display: grid;
+  place-items: center;
+  min-width: 28px;
+  min-height: 32px;
+  cursor: pointer;
 }
 
 .date-badge {
   display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--fontsize-xs);
+  align-items: baseline;
   flex-wrap: wrap;
-}
-
-.date-badge strong {
-  color: var(--text-primary);
+  gap: var(--space-1) var(--space-2);
+  padding-block: var(--space-1);
+  font-size: var(--fontsize-xs);
+  overflow-wrap: anywhere;
 }
 
 .date-badge small {
   color: var(--text-secondary);
+  font-size: inherit;
 }
 
 .amount-badge {
-  text-align: right;
-  flex-shrink: 0;
+  padding-block: var(--space-1);
+  text-align: end;
 }
 
 .amount-badge strong {
   font-size: var(--fontsize-sm);
-  display: block;
-  font-variant-numeric: tabular-nums;
 }
 
-.card-main-row strong {
+.card-main-row .desc-text {
   display: block;
   font-size: var(--fontsize-sm);
-  color: var(--text-primary);
-  line-height: 1.35;
 }
 
-.card-category-row {
-  width: 100%;
-}
-
-.card-bottom-row {
+.card-footer {
   display: flex;
-  justify-content: flex-end;
-  padding-top: var(--space-1);
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
   border-top: 1px solid var(--glass-border);
 }
 
-@container (max-width: 768px) {
-  .desktop-table-wrap {
-    display: none;
-  }
+.card-category {
+  flex: 1 1 140px;
+  min-width: 0;
+}
 
-  .bulk-selection-bar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-2);
-    padding: 12px;
-  }
+.card-footer .row-actions {
+  margin-inline-start: auto;
+}
 
-  .bulk-left-group,
-  .bulk-right-group {
-    justify-content: space-between;
-    width: 100%;
-  }
+.card-footer .icon-btn,
+.pagination-navigation .icon-btn {
+  min-height: 40px;
+  width: 40px;
+}
 
-  .bulk-move-controls {
-    width: 100%;
-    flex-direction: column;
-    gap: 8px;
+@container nexo-transactions (min-width: 620px) {
+  .mobile-transactions-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
 
-  .bulk-month-field-wrap,
-  .bulk-month-input,
-  .bulk-move-btn {
-    width: 100%;
-  }
-
-  .bulk-hint-text {
-    justify-content: center;
-    width: 100%;
+@container nexo-transactions (min-width: 880px) {
+  .table-wrap {
+    display: block;
   }
 
   .mobile-transactions-list {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-  }
-
-  .table-pagination {
-    flex-direction: column;
-    align-items: center;
-    gap: var(--space-2);
-    text-align: center;
-  }
-
-  .pagination-controls {
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-  }
-}
-
-@container (max-width: 480px) {
-  .transaction-mobile-card {
-    padding: var(--space-3) var(--space-2);
-  }
-
-  .card-top-row {
-    flex-wrap: wrap;
-  }
-
-  .pagination-controls {
-    width: 100%;
-    justify-content: space-between;
-  }
-}
-
-@media (max-width: 768px) {
-  .desktop-table-wrap {
     display: none;
   }
+}
 
+@container nexo-transactions (max-width: 520px) {
   .bulk-selection-bar {
     flex-direction: column;
     align-items: stretch;
-    gap: var(--space-2);
-    padding: 12px;
-  }
-
-  .bulk-left-group,
-  .bulk-right-group {
-    justify-content: space-between;
-    width: 100%;
+    padding: var(--space-3);
   }
 
   .bulk-move-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
     width: 100%;
-    flex-direction: column;
-    gap: 8px;
   }
 
-  .bulk-month-field-wrap,
+  .bulk-month-input {
+    width: 100%;
+  }
+
   .bulk-month-input,
   .bulk-move-btn {
-    width: 100%;
+    min-height: 44px;
   }
 
-  .bulk-hint-text {
-    justify-content: center;
-    width: 100%;
-  }
-
-  .mobile-transactions-list {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-  }
-
-  .table-pagination {
-    flex-direction: column;
-    align-items: center;
-    gap: var(--space-2);
-    text-align: center;
-  }
-
+  .table-pagination,
   .pagination-controls {
     justify-content: center;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-  }
-}
-
-@media (max-width: 480px) {
-  .transaction-mobile-card {
-    padding: var(--space-3) var(--space-2);
-  }
-
-  .card-top-row {
-    flex-wrap: wrap;
-  }
-
-  .pagination-controls {
-    width: 100%;
-    justify-content: space-between;
   }
 }
 </style>
