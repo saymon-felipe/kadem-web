@@ -8,11 +8,12 @@
     backdrop-class="retrospective-backdrop"
     custom-class="retrospective-modal"
     body-class="retrospective-body"
+    :handle-mobile-back="!renderMode"
     @close="$emit('close')"
   >
     <section
       class="retrospective"
-      :class="{ 'is-paused': paused, 'is-reduced': reducedMotion }"
+      :class="{ 'is-paused': paused, 'is-reduced': reducedMotion, 'is-render': renderMode }"
       :data-chapter="chapter.id"
       :data-direction="direction"
       :data-track-themed="isTrackThemed ? 'true' : undefined"
@@ -373,6 +374,10 @@
                       <font-awesome-icon :icon="sharing ? 'spinner' : 'arrow-up-right-from-square'" :spin="sharing" />
                       <span>{{ sharing ? (videoAvailable ? 'Preparando vídeo…' : 'Preparando imagem…') : (videoAvailable ? 'Compartilhar vídeo' : 'Compartilhar retrospectiva') }}</span>
                     </button>
+                    <button v-if="isDev && videoAvailable" type="button" class="play-button" :disabled="sharing" @click.stop="downloadRetrospectiveVideo">
+                      <font-awesome-icon icon="download" />
+                      <span>Baixar MP4</span>
+                    </button>
                     <button v-if="playableCount" type="button" class="play-button" @click.stop="$emit('play-top')">
                       <font-awesome-icon icon="play" />
                       <span>{{ playableCount === 10 ? 'Ouvir meu Top 10' : 'Ouvir minhas mais tocadas' }}</span>
@@ -506,6 +511,8 @@ export default {
     clipAvailable: { type: Boolean, default: false },
     fetchVideoBlob: { type: Function, default: null },
     fetchClipBlob: { type: Function, default: null },
+    renderMode: { type: Boolean, default: false },
+    beatSampler: { type: Function, default: null },
   },
   emits: ['close', 'play-top'],
   data() {
@@ -513,6 +520,8 @@ export default {
       index: 0,
       progress: 0,
       paused: false,
+      pausedByVisibility: false,
+      isDev: Boolean(import.meta.env.DEV),
       muted: false,
       volume: 0.8,
       lastNonZeroVolume: 0.8,
@@ -627,9 +636,7 @@ export default {
       return this.chapter?.id === 'track' && Boolean(this.activeTrackPalette);
     },
     currentChapterDurationMs() {
-      return this.chapter?.id === 'track' && this.clipAvailable
-        ? TRACK_CLIP_DURATION_MS
-        : CHAPTER_DURATION_MS;
+      return this.chapterDurationMs(this.chapter);
     },
     effectiveVolumePercent() {
       return this.muted ? 0 : Math.round(this.volume * 100);
@@ -672,21 +679,33 @@ export default {
     },
   },
   mounted() {
-    this.motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-    this.reducedMotion = this.motionQuery.matches;
-    this.paused = this.motionQuery.matches;
-    this.motionQuery.addEventListener('change', this.onMotionChange);
-    this.$refs.closeButton?.focus();
+    if (this.renderMode) {
+      // Modo de renderização: sem matchMedia, sem foco, sem áudio e sem listeners de visibilidade/motion.
+      this.reducedMotion = false;
+      this.paused = false;
+    } else {
+      this.motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+      this.reducedMotion = this.motionQuery.matches;
+      this.paused = this.motionQuery.matches;
+      this.motionQuery.addEventListener('change', this.onMotionChange);
+      document.addEventListener('visibilitychange', this.onVisibilityChange);
+      document.addEventListener('freeze', this.onPageHide);
+      window.addEventListener('pagehide', this.onPageHide);
+      window.addEventListener('beforeunload', this.onPageHide);
+      this.$refs.closeButton?.focus();
+    }
     this.startLoop();
 
-    this.audioController = createRetrospectiveAudioController({
-      themeUrl: retrospectiveThemeUrl,
-      initialVolume: this.volume,
-    });
-    if (!this.paused) {
-      void this.audioController.start();
-      if (this.chapter?.id === 'track') {
-        void this.audioController.enterTrackChapter(this.currentChapterDurationMs);
+    if (!this.renderMode) {
+      this.audioController = createRetrospectiveAudioController({
+        themeUrl: retrospectiveThemeUrl,
+        initialVolume: this.volume,
+      });
+      if (!this.paused) {
+        void this.audioController.start();
+        if (this.chapter?.id === 'track') {
+          void this.audioController.enterTrackChapter(this.currentChapterDurationMs);
+        }
       }
     }
 
@@ -694,12 +713,12 @@ export default {
       const coverSrc = this.coverForTrack(this.topTrack);
       if (coverSrc) {
         void extractClientCoverPalette(coverSrc).then((palette) => {
-          if (palette && this.audioController) this.resolvedTrackPalette = palette;
+          if (palette && (this.audioController || this.renderMode)) this.resolvedTrackPalette = palette;
         });
       }
     }
 
-    if (this.clipAvailable && this.fetchClipBlob) {
+    if (this.clipAvailable && this.fetchClipBlob && !this.renderMode) {
       void this.fetchClipBlob()
         .then((clipBlob) => {
           if (!clipBlob || !this.audioController) return;
@@ -713,6 +732,10 @@ export default {
   },
   beforeUnmount() {
     this.motionQuery?.removeEventListener('change', this.onMotionChange);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    document.removeEventListener('freeze', this.onPageHide);
+    window.removeEventListener('pagehide', this.onPageHide);
+    window.removeEventListener('beforeunload', this.onPageHide);
     if (this.rafId) window.cancelAnimationFrame(this.rafId);
     this.audioController?.destroy();
     this.audioController = null;
@@ -723,13 +746,15 @@ export default {
       const step = (timestamp) => {
         const dt = this.lastFrameTime === null ? 0 : Math.min(64, timestamp - this.lastFrameTime);
         this.lastFrameTime = timestamp;
-        if (!this.paused && !document.hidden && this.index < this.chapters.length - 1) {
+        if (!this.paused && (this.renderMode || !document.hidden) && this.index < this.chapters.length - 1) {
           this.progress += (dt / this.currentChapterDurationMs) * 100;
           if (this.progress >= 100) {
             this.goTo(this.index + 1);
           }
         }
-        const rawBeat = this.audioController ? this.audioController.sampleBeatEnergy(timestamp) : 0.2;
+        let rawBeat;
+        if (this.beatSampler) rawBeat = this.beatSampler(timestamp);
+        else rawBeat = this.audioController ? this.audioController.sampleBeatEnergy(timestamp) : 0.2;
         this.beatPulse = this.reducedMotion ? 0 : rawBeat;
         const targetBlend = this.isTrackThemed ? 1 : 0;
         this.colorBlend += (targetBlend - this.colorBlend) * Math.min(1, dt * 0.0045 + 0.05);
@@ -882,6 +907,20 @@ export default {
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 60000);
     },
+    async downloadRetrospectiveVideo() {
+      if (this.sharing || !this.videoAvailable || !this.fetchVideoBlob) return;
+      this.sharing = true;
+      this.shareMessage = '';
+      try {
+        const file = await this.getVideoFile();
+        this.triggerBlobDownload(file, file.name);
+        this.shareMessage = 'Vídeo MP4 baixado com sucesso.';
+      } catch {
+        this.shareMessage = 'Não foi possível baixar o vídeo agora. Tente novamente.';
+      } finally {
+        this.sharing = false;
+      }
+    },
     async shareRetrospective() {
       if (this.sharing) return;
       this.sharing = true;
@@ -1026,6 +1065,26 @@ export default {
       if (matches) this.paused = true;
       this.lastFrameTime = null;
     },
+    onVisibilityChange() {
+      if (document.hidden) {
+        this.pausedByVisibility = true;
+        this.lastFrameTime = null;
+        this.audioController?.setPaused(true);
+        return;
+      }
+      if (this.pausedByVisibility) {
+        this.pausedByVisibility = false;
+        this.lastFrameTime = null;
+        if (!this.paused) {
+          this.audioController?.setPaused(false);
+        }
+      }
+    },
+    onPageHide() {
+      this.pausedByVisibility = true;
+      this.lastFrameTime = null;
+      this.audioController?.setPaused(true);
+    },
     keepFocus(event) {
       const buttons = event.currentTarget.querySelectorAll('button:not(:disabled)');
       const first = buttons[0];
@@ -1054,6 +1113,20 @@ export default {
     togglePause() {
       this.paused = !this.paused;
       this.lastFrameTime = null;
+    },
+    chapterDurationMs(chapter) {
+      return chapter?.id === 'track' && this.clipAvailable
+        ? TRACK_CLIP_DURATION_MS
+        : CHAPTER_DURATION_MS;
+    },
+    getRenderTimeline() {
+      const chapters = this.chapters.map((item) => ({
+        id: item.id,
+        label: item.label,
+        durationMs: this.chapterDurationMs(item),
+      }));
+      const totalMs = chapters.reduce((sum, item) => sum + item.durationMs, 0);
+      return { chapters, totalMs };
     },
   },
 };
@@ -2389,5 +2462,24 @@ export default {
     margin: 10px 0;
     font-size: clamp(2rem, 4.4vw, 3.6rem);
   }
+}
+
+/* Modo de renderização (captura): oculta controles sem alterar o layout. */
+.retrospective.is-render .topbar-actions,
+.retrospective.is-render .control-buttons,
+.retrospective.is-render .end-actions,
+.retrospective.is-render .share-hint,
+.retrospective.is-render .share-message {
+  visibility: hidden;
+}
+
+.retrospective.is-render,
+.retrospective.is-render * {
+  cursor: none !important;
+}
+
+.retrospective.is-render *:focus,
+.retrospective.is-render *:focus-visible {
+  outline: none !important;
 }
 </style>

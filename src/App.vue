@@ -1,6 +1,6 @@
 <template>
   <main class="app-shell custom-scrollbar">
-    <section v-if="localDbIssue" class="storage-repair-banner">
+    <section v-if="localDbIssue && !$route.meta.bare" class="storage-repair-banner">
       <div class="storage-repair-copy">
         <strong>{{ localDbIssue.title || "Armazenamento local indisponível" }}</strong>
         <p>{{ localDbIssue.message }}</p>
@@ -12,8 +12,8 @@
     </section>
 
     <router-view />
-    <ToastContainer />
-    <ReauthModal />
+    <ToastContainer v-if="!$route.meta.bare" />
+    <ReauthModal v-if="!$route.meta.bare" />
   </main>
 </template>
 

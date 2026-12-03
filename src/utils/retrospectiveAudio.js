@@ -288,6 +288,7 @@ export function createRetrospectiveAudioController({ themeUrl, clipBlobUrl = nul
       if (paused) {
         bgAudio.pause();
         clipAudio?.pause();
+        if (ctx?.state === 'running') ctx.suspend().catch(() => {});
       } else {
         if (ctx?.state === 'suspended') ctx.resume().catch(() => {});
         if (inTrackChapter && clipAudio) {

@@ -70,6 +70,15 @@ const routes = [
     },
   },
   {
+    path: '/render/retrospective',
+    name: 'RetrospectiveRender',
+    component: () => import('../views/RetrospectiveRenderView.vue'),
+    meta: {
+      public: true,
+      bare: true,
+    },
+  },
+  {
     path: '/:pathMatch(.*)*',
     redirect: { name: 'Auth' }
   }

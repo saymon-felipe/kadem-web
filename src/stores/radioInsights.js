@@ -262,8 +262,11 @@ export const useRadioInsightsStore = defineStore('radioInsights', {
       this.retrospectiveGenerating = true;
       activeRetrospectivePoll = (async () => {
         try {
-          for (let attempt = 0; attempt < 180; attempt += 1) {
-            await new Promise(resolve => window.setTimeout(resolve, 1000));
+          // A gravação do vídeo pela interface real leva alguns minutos; o servidor só considera
+          // a geração travada após 15 min (STALE_GENERATING_BROWSER_MS), então o polling acompanha esse prazo.
+          const deadline = Date.now() + 15 * 60 * 1000;
+          while (Date.now() < deadline) {
+            await new Promise(resolve => window.setTimeout(resolve, 2000));
             if (useAuthStore().user?.id !== user_id) return null;
             const polled = await api.get('/radio/insights/retrospective', { params: { year } });
             if (useAuthStore().user?.id !== user_id) return null;
