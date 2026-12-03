@@ -13,7 +13,7 @@
   >
     <section
       class="retrospective"
-      :class="{ 'is-paused': paused, 'is-reduced': reducedMotion, 'is-render': renderMode }"
+      :class="{ 'is-paused': paused, 'is-reduced': reducedMotion, 'is-render': renderMode, 'is-outro': renderMode && outroActive }"
       :data-chapter="chapter.id"
       :data-direction="direction"
       :data-track-themed="isTrackThemed ? 'true' : undefined"
@@ -471,6 +471,29 @@
           </button>
         </div>
       </footer>
+
+      <!-- Tela final do vídeo (modo de renderização): a apresentação some e entra a assinatura -->
+      <Transition name="retro-outro">
+        <div v-if="renderMode && outroActive" class="retro-outro" aria-hidden="true">
+          <div class="outro-vignette"></div>
+          <div class="outro-rings">
+            <span style="--r: 0"></span>
+            <span style="--r: 1"></span>
+            <span style="--r: 2"></span>
+          </div>
+          <div class="outro-content">
+            <div class="outro-logo-wrap">
+              <span class="outro-logo-glow"></span>
+              <img src="@/assets/images/kadem-logo-branco.png" alt="" class="outro-logo" />
+            </div>
+            <span class="outro-product">Rádio Flow</span>
+            <span class="outro-divider"></span>
+            <span class="outro-label">Retrospectiva</span>
+            <strong class="outro-year">{{ year }}</strong>
+            <span v-if="userName && userName.trim()" class="outro-user">{{ userName.trim() }}</span>
+          </div>
+        </div>
+      </Transition>
     </section>
   </BaseModal>
 </template>
@@ -494,6 +517,8 @@ import {
 const numbers = new Intl.NumberFormat('pt-BR');
 const CHAPTER_DURATION_MS = 7200;
 const TRACK_CLIP_DURATION_MS = 9000;
+// Tela final do vídeo (só no modo de renderização): entra depois que o último capítulo termina.
+const OUTRO_DURATION_MS = 5000;
 
 export default {
   name: 'RadioRetrospective',
@@ -529,6 +554,7 @@ export default {
       direction: 'forward',
       rafId: null,
       lastFrameTime: null,
+      outroActive: false,
       motionQuery: null,
       sharing: false,
       shareMessage: '',
@@ -658,6 +684,8 @@ export default {
         style['--track-light-key'] = p.primary;
         style['--track-light-fill'] = p.secondary;
         style['--track-light-accent'] = p.accent;
+        // Intensidade do tema da faixa (0..1), suavizada no loop: dá o fade de entrada e saída.
+        style['--track-mix'] = this.colorBlend.toFixed(3);
       }
       return style;
     },
@@ -751,13 +779,18 @@ export default {
           if (this.progress >= 100) {
             this.goTo(this.index + 1);
           }
+        } else if (this.renderMode && !this.outroActive && this.index === this.chapters.length - 1) {
+          // No vídeo o último capítulo também corre e, ao terminar, dá lugar à tela final.
+          this.progress = Math.min(100, this.progress + (dt / this.currentChapterDurationMs) * 100);
+          if (this.progress >= 100) this.outroActive = true;
         }
         let rawBeat;
         if (this.beatSampler) rawBeat = this.beatSampler(timestamp);
         else rawBeat = this.audioController ? this.audioController.sampleBeatEnergy(timestamp) : 0.2;
         this.beatPulse = this.reducedMotion ? 0 : rawBeat;
         const targetBlend = this.isTrackThemed ? 1 : 0;
-        this.colorBlend += (targetBlend - this.colorBlend) * Math.min(1, dt * 0.0045 + 0.05);
+        // Fade do tema da faixa por tempo (independe do fps): ~95% em 0,9 s, na entrada e na saída.
+        this.colorBlend += (targetBlend - this.colorBlend) * (1 - Math.exp(-dt / 300));
         this.wavePhase += (dt / 1000) * (this.reducedMotion ? 0.35 : (1.1 + this.beatPulse * 1.45));
         this.drawOrganicWaves();
         this.rafId = window.requestAnimationFrame(step);
@@ -1125,6 +1158,9 @@ export default {
         label: item.label,
         durationMs: this.chapterDurationMs(item),
       }));
+      if (this.renderMode) {
+        chapters.push({ id: 'outro', label: 'Tela final', durationMs: OUTRO_DURATION_MS });
+      }
       const totalMs = chapters.reduce((sum, item) => sum + item.durationMs, 0);
       return { chapters, totalMs };
     },
@@ -2481,5 +2517,217 @@ export default {
 .retrospective.is-render *:focus,
 .retrospective.is-render *:focus-visible {
   outline: none !important;
+}
+
+/* ---- Tela final do vídeo (modo de renderização) ---- */
+.retrospective.is-outro .topbar,
+.retrospective.is-outro .progress,
+.retrospective.is-outro .stage-viewport,
+.retrospective.is-outro .controls,
+.retrospective.is-outro .morph-frame,
+.retrospective.is-outro .morph-beam {
+  opacity: 0;
+  filter: blur(6px);
+  transition: opacity 650ms ease, filter 650ms ease;
+}
+
+.retro-outro {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.retro-outro-enter-active {
+  transition: opacity 700ms ease;
+}
+
+.retro-outro-enter-from {
+  opacity: 0;
+}
+
+.outro-vignette {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 50% 46%, rgba(124, 58, 237, 0.28) 0%, rgba(53, 90, 253, 0.12) 32%, transparent 62%),
+    radial-gradient(ellipse at 50% 50%, rgba(6, 6, 16, 0.35) 0%, rgba(6, 6, 16, 0.82) 78%, #060610 100%);
+  animation: outro-breathe 4.2s ease-in-out infinite alternate;
+}
+
+.outro-rings {
+  position: absolute;
+  top: 40%;
+  left: 50%;
+  width: 0;
+  height: 0;
+}
+
+.outro-rings span {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(78vw, 520px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1px solid rgba(196, 181, 253, 0.32);
+  box-shadow: 0 0 40px rgba(124, 58, 237, 0.18) inset;
+  transform: translate(-50%, -50%) scale(0.2);
+  opacity: 0;
+  animation: outro-ring 3.6s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+  animation-delay: calc(0.35s + var(--r) * 1.2s);
+}
+
+.outro-content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 0 28px;
+  animation: outro-dolly 5s linear both;
+}
+
+.outro-logo-wrap {
+  position: relative;
+  display: grid;
+  place-items: center;
+  margin-bottom: clamp(14px, 2.6vh, 22px);
+}
+
+.outro-logo-glow {
+  position: absolute;
+  width: 170%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(167, 139, 250, 0.45) 0%, rgba(53, 90, 253, 0.18) 38%, transparent 68%);
+  filter: blur(8px);
+  opacity: 0;
+  animation: outro-glow-in 1.2s ease-out 0.45s both, outro-glow-pulse 2.4s ease-in-out 1.65s infinite alternate;
+}
+
+.outro-logo {
+  position: relative;
+  width: clamp(150px, 42vw, 240px);
+  height: auto;
+  object-fit: contain;
+  filter: drop-shadow(0 10px 30px rgba(124, 58, 237, 0.45));
+  animation: outro-logo-in 1s cubic-bezier(0.16, 1, 0.3, 1) 0.4s both;
+}
+
+.outro-product {
+  font-size: clamp(0.95rem, 4.2vw, 1.35rem);
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.34em;
+  margin-right: -0.34em;
+  color: #e0d4ff;
+  animation: outro-track-in 1s cubic-bezier(0.16, 1, 0.3, 1) 0.95s both;
+}
+
+.outro-divider {
+  display: block;
+  width: clamp(64px, 22vw, 120px);
+  height: 2px;
+  margin: clamp(18px, 3.2vh, 28px) 0 clamp(14px, 2.4vh, 20px);
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent, #7dd3fc 20%, #c4b5fd 50%, #f0abfc 80%, transparent);
+  transform-origin: center;
+  animation: outro-divider-in 0.8s cubic-bezier(0.65, 0, 0.35, 1) 1.35s both;
+}
+
+.outro-label {
+  font-size: clamp(0.72rem, 3vw, 0.9rem);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.28em;
+  margin-right: -0.28em;
+  color: rgba(248, 247, 255, 0.62);
+  animation: outro-rise 0.8s cubic-bezier(0.16, 1, 0.3, 1) 1.55s both;
+}
+
+.outro-year {
+  font-size: clamp(3.6rem, 19vw, 6.5rem);
+  font-weight: 850;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  margin-top: 4px;
+  background: linear-gradient(115deg, #e0d4ff 0%, #7dd3fc 50%, #f0abfc 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 8px 26px rgba(125, 211, 252, 0.22));
+  animation: outro-year-in 1s cubic-bezier(0.16, 1, 0.3, 1) 1.7s both;
+}
+
+.outro-user {
+  margin-top: clamp(14px, 2.6vh, 22px);
+  padding: 8px 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(196, 181, 253, 0.32);
+  background: rgba(124, 58, 237, 0.16);
+  font-size: clamp(0.95rem, 4vw, 1.2rem);
+  font-weight: 650;
+  color: #ffffff;
+  max-width: 86vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  animation: outro-rise 0.9s cubic-bezier(0.16, 1, 0.3, 1) 2.15s both;
+}
+
+@keyframes outro-breathe {
+  from { opacity: 0.85; }
+  to { opacity: 1; }
+}
+
+@keyframes outro-ring {
+  0% { transform: translate(-50%, -50%) scale(0.2); opacity: 0; }
+  18% { opacity: 0.9; }
+  100% { transform: translate(-50%, -50%) scale(1.25); opacity: 0; }
+}
+
+@keyframes outro-dolly {
+  from { transform: scale(0.97); }
+  to { transform: scale(1.03); }
+}
+
+@keyframes outro-logo-in {
+  from { opacity: 0; transform: scale(0.78); filter: blur(14px) drop-shadow(0 10px 30px rgba(124, 58, 237, 0)); }
+  to { opacity: 1; transform: scale(1); filter: blur(0) drop-shadow(0 10px 30px rgba(124, 58, 237, 0.45)); }
+}
+
+@keyframes outro-glow-in {
+  from { opacity: 0; transform: scale(0.6); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes outro-glow-pulse {
+  from { opacity: 0.75; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1.06); }
+}
+
+@keyframes outro-track-in {
+  from { opacity: 0; letter-spacing: 0.7em; margin-right: -0.7em; filter: blur(6px); }
+  to { opacity: 1; letter-spacing: 0.34em; margin-right: -0.34em; filter: blur(0); }
+}
+
+@keyframes outro-divider-in {
+  from { opacity: 0; transform: scaleX(0); }
+  to { opacity: 1; transform: scaleX(1); }
+}
+
+@keyframes outro-rise {
+  from { opacity: 0; transform: translateY(14px); filter: blur(4px); }
+  to { opacity: 1; transform: translateY(0); filter: blur(0); }
+}
+
+@keyframes outro-year-in {
+  from { opacity: 0; transform: translateY(18px) scale(0.92); filter: blur(8px) drop-shadow(0 8px 26px rgba(125, 211, 252, 0)); }
+  to { opacity: 1; transform: translateY(0) scale(1); filter: blur(0) drop-shadow(0 8px 26px rgba(125, 211, 252, 0.22)); }
 }
 </style>

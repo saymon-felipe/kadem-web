@@ -134,25 +134,44 @@
   background: radial-gradient(circle, rgba(245, 158, 11, 0.4), transparent 70%);
 }
 
-.retrospective[data-track-themed="true"] {
+/* Tema da faixa (cores da capa). Gradientes não interpolam em CSS, então trocar o background
+   direto fazia a cor entrar e sair de uma vez. O tema fica em camadas próprias cuja opacidade
+   segue --track-mix (colorBlend, suavizado quadro a quadro no JS, o mesmo que tinge as ondas),
+   e assim faz fade tanto na entrada quanto na saída do slide da música. */
+.retrospective::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
   background: radial-gradient(
     ellipse at 50% 42%,
     var(--track-bg-mid, #151234) 0%,
     var(--track-bg-deep, #070612) 72%,
     #05050d 100%
   );
-  transition: background 900ms ease;
+  opacity: var(--track-mix, 0);
 }
 
-.retrospective[data-track-themed="true"] .light-key {
+.retrospective .light-key::after,
+.retrospective .light-fill::after,
+.retrospective .light-accent::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  opacity: var(--track-mix, 0);
+}
+
+.retrospective .light-key::after {
   background: radial-gradient(circle, var(--track-light-key, rgba(139, 92, 246, 0.58)), transparent 70%);
 }
 
-.retrospective[data-track-themed="true"] .light-fill {
+.retrospective .light-fill::after {
   background: radial-gradient(circle, var(--track-light-fill, rgba(245, 158, 11, 0.48)), transparent 70%);
 }
 
-.retrospective[data-track-themed="true"] .light-accent {
+.retrospective .light-accent::after {
   background: radial-gradient(circle, var(--track-light-accent, rgba(56, 189, 248, 0.45)), transparent 72%);
 }
 
