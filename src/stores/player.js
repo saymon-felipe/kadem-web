@@ -39,6 +39,26 @@ const AUDIO_SETTINGS_STORAGE_PREFIX = "kadem_radio_audio_settings";
 const normalization_runtimes = new WeakMap();
 const listening_runtimes = new WeakMap();
 const sleep_timer_handles = new WeakMap();
+const listening_bound_media = new WeakSet();
+// Eventos que fecham/abrem um trecho de escuta: sem timer, a medição é disparada por eventos do elemento.
+const LISTENING_MEDIA_EVENTS = ["playing", "pause", "ended", "waiting"];
+
+function bind_listening_media(store, element) {
+  if (!element || typeof element.addEventListener !== "function" || listening_bound_media.has(element)) return;
+  listening_bound_media.add(element);
+  for (const type of LISTENING_MEDIA_EVENTS) {
+    element.addEventListener(type, () => {
+      void store.listening_checkpoint({ sync: type === "pause" || type === "ended" });
+    });
+  }
+}
+
+// Envia o sync da fila só quando há escuta nova gravada; não bloqueia quem chamou.
+function sync_listening_if_needed(runtime) {
+  if (!runtime?.needs_sync) return;
+  runtime.needs_sync = false;
+  syncService.processSyncQueue().catch((error) => console.warn("[Radio Flow] Falha ao sincronizar a escuta:", error));
+}
 
 function normalization_runtime(store) {
   // Pinia can wrap `this` in a distinct proxy for each action (devtools).
@@ -129,11 +149,18 @@ export const usePlayerStore = defineStore("player", {
         snapshot: () => {
           const video = this.is_video_active ? normalization_runtime(this).video?.element : null;
           const media = video || (this.player_mode === 'native' ? this.native_audio_instance : null);
-          const playing = media ? !media.paused && !media.ended && media.readyState >= 3
-            : this.player_mode === 'youtube' && this.yt_player_instance?.getPlayerState?.() === 1;
-          return { user_id: useAuthStore().user?.id, track: this.current_music,
+          const yt = !media && this.player_mode === 'youtube' ? this.yt_player_instance : null;
+          // active: tocando ou tentando tocar (buffering não avança a posição, então não credita).
+          // audible: volume > 0 e saída não muda; sem isso o trecho não conta.
+          const yt_state = yt?.getPlayerState?.();
+          const active = media ? !media.paused && !media.ended : yt_state === 1 || yt_state === 3;
+          const audible = this.volume > 0 && !(media ? media.muted : yt?.isMuted?.());
+          // Só música entra nas estatísticas. No modo podcast o current_music continua apontando
+          // para a última música (não é limpo), e sem esse filtro o episódio era somado nela.
+          const track = this.active_context === 'music' ? this.current_music : null;
+          return { user_id: useAuthStore().user?.id, track,
             position: media ? media.currentTime : this.get_current_time(),
-            playing: !!playing && !this.is_loading,
+            active: !!active, audible: !!audible,
             offline: !!video || !!this.current_audio_url?.startsWith('blob:') };
         },
         persist: async (user_id, rows) => {
@@ -143,32 +170,24 @@ export const usePlayerStore = defineStore("player", {
         },
         onError: (error) => console.warn('[Radio Flow] Falha no checkpoint de reprodução:', error),
       });
-      let ticks = 0;
-      const checkpoint = () => {
+      const runtime = { tracker, checkpoint: null, visibility: null, needs_sync: false };
+      runtime.checkpoint = () => {
         tracker.sample();
         return tracker.flush();
       };
-      const timer = setInterval(() => {
-        tracker.sample();
-        if (++ticks % 15 === 0) void tracker.flush();
-        if (ticks % 30 === 0) void tracker.flush().then(() => {
-          const runtime = listening_runtimes.get(this.$state);
-          if (!runtime?.needs_sync) return;
-          runtime.needs_sync = false;
-          return syncService.processSyncQueue();
-        });
-      }, 1000);
-      const visibility = () => { if (document.visibilityState === 'hidden') void checkpoint(); };
-      window.addEventListener('pagehide', checkpoint);
-      document.addEventListener('visibilitychange', visibility);
-      listening_runtimes.set(this.$state, { tracker, timer, checkpoint, visibility, needs_sync: false });
+      runtime.visibility = () => {
+        if (document.visibilityState === 'hidden') void runtime.checkpoint().then(() => sync_listening_if_needed(runtime));
+      };
+      window.addEventListener('pagehide', runtime.checkpoint);
+      document.addEventListener('visibilitychange', runtime.visibility);
+      listening_runtimes.set(this.$state, runtime);
+      bind_listening_media(this, this.native_audio_instance);
       tracker.sample();
     },
 
     async stop_listening_tracking() {
       const runtime = listening_runtimes.get(this.$state);
       if (!runtime) return;
-      clearInterval(runtime.timer);
       window.removeEventListener('pagehide', runtime.checkpoint);
       document.removeEventListener('visibilitychange', runtime.visibility);
       await runtime.tracker.finish();
@@ -180,12 +199,24 @@ export const usePlayerStore = defineStore("player", {
       return runtime?.checkpoint() || Promise.resolve();
     },
 
+    // Checkpoint disparado por evento (play/pause/volume/modo de vídeo/YouTube). Sem timer.
+    listening_checkpoint({ sync = false } = {}) {
+      const runtime = listening_runtimes.get(this.$state);
+      if (!runtime) return Promise.resolve();
+      runtime.tracker.sample();
+      return runtime.tracker.flush().then(() => { if (sync) sync_listening_if_needed(runtime); });
+    },
+
     _listening_event(kind, position) {
-      return listening_runtimes.get(this.$state)?.tracker.event(kind, position);
+      const runtime = listening_runtimes.get(this.$state);
+      if (!runtime) return undefined;
+      return runtime.tracker.event(kind, position).then(() => { if (kind === 'pause') sync_listening_if_needed(runtime); });
     },
 
     _finish_listening(reason) {
-      return listening_runtimes.get(this.$state)?.tracker.finish(reason);
+      const runtime = listening_runtimes.get(this.$state);
+      if (!runtime) return undefined;
+      return runtime.tracker.finish(reason).then(() => sync_listening_if_needed(runtime));
     },
 
     _set_normalization_state({ status, gain_db = 0, estimated = false, detail = "" }) {
@@ -367,6 +398,7 @@ export const usePlayerStore = defineStore("player", {
       if (runtime.video?.element === element && !unavailable) return;
       if (runtime.video?.element) runtime.normalizer?.release(runtime.video.element);
       const initial_profile = runtime.normalizer?.active?.profile || runtime.handoff_profile;
+      bind_listening_media(this, element);
       runtime.video = element ? { element, source, recover, initial_profile,
         start_position: this.get_current_time() } : unavailable ? { allowed: false } : null;
       this._refresh_normalization();
@@ -380,6 +412,7 @@ export const usePlayerStore = defineStore("player", {
       const position = element.currentTime || runtime.native?.start_position || 0;
       const should_play = this.is_playing || !element.paused || runtime.native?.pending_play;
       const recovered = markRaw(new Audio());
+      bind_listening_media(this, recovered);
       recovered.volume = this.volume;
       recovered.src = element.src;
       recovered.loop = element.loop;
@@ -507,6 +540,7 @@ export const usePlayerStore = defineStore("player", {
       ) {
         console.warn("[PlayerStore] Instância de áudio recuperada/recriada.");
         this.native_audio_instance = markRaw(new Audio());
+        bind_listening_media(this, this.native_audio_instance);
         this.native_audio_instance.volume = this.volume;
       }
       return this.native_audio_instance;
@@ -1673,14 +1707,18 @@ export const usePlayerStore = defineStore("player", {
       if (!Number.isFinite(normalized_volume)) return;
       if (normalized_volume > 1) normalized_volume /= 100;
 
+      // Fecha o trecho com a audibilidade antiga e abre o seguinte com a nova.
+      void this.listening_checkpoint();
       this.volume = Math.min(Math.max(normalized_volume, 0), 1);
       if (this.native_audio_instance) this.native_audio_instance.volume = this.volume;
       this._apply_youtube_volume();
       normalization_runtime(this).normalizer?.update_activity();
       if (persist) this._persist_local_volume();
+      void this.listening_checkpoint();
     },
 
     set_video_modal_active(active) {
+      void this.listening_checkpoint();
       const runtime = normalization_runtime(this);
       runtime.handoff_profile = runtime.normalizer?.active?.profile || null;
       this.is_video_active = !!active;
@@ -1698,6 +1736,7 @@ export const usePlayerStore = defineStore("player", {
         }
       }
       this._refresh_normalization();
+      void this.listening_checkpoint();
     },
 
     register_yt_instance(player) {
@@ -1861,6 +1900,8 @@ export const usePlayerStore = defineStore("player", {
     },
 
     handle_youtube_state_change(event) {
+      // 2 pausou e 0 terminou: fecham o trecho e enviam; 1/3 só registram o ponto.
+      void this.listening_checkpoint({ sync: event?.data === 2 || event?.data === 0 });
       if (event?.data !== 5 || !this.pending_youtube_restore) return;
 
       const pending_restore = this.pending_youtube_restore;
@@ -2060,6 +2101,7 @@ export const usePlayerStore = defineStore("player", {
       localStorage.removeItem("player:playback_position");
       this.$reset();
       this.native_audio_instance = markRaw(new Audio());
+      bind_listening_media(this, this.native_audio_instance);
     },
   },
 
@@ -2118,6 +2160,7 @@ export const usePlayerStore = defineStore("player", {
         ctx.store.native_audio_instance = markRaw(new Audio());
       }
       if (ctx.store.native_audio_instance) {
+        bind_listening_media(ctx.store, ctx.store.native_audio_instance);
         ctx.store.native_audio_instance.volume = ctx.store.volume;
       }
     },

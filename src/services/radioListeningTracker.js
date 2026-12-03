@@ -1,7 +1,9 @@
 import { compactSong } from '../utils/radioSong.js';
 
-// Sampling only holds the current session and unflushed daily deltas in memory.
-// Persisted counters are absolute; pauses/seeks never masquerade as listening.
+// Mede por trechos entre checkpoints disparados por evento (play/pause/seek/volume/troca de faixa),
+// sem timer. Crédito de cada trecho = menor valor entre avanço da posição e tempo do relógio.
+// Pausa/buffering não avançam a posição, então não somam mesmo sem evento; seek não observado
+// credita no máximo o relógio. Só a sessão e os deltas não gravados ficam em memória.
 export class RadioListeningTracker {
   constructor({ snapshot, persist, onError = console.error, now = Date.now }) {
     this.snapshot = snapshot;
@@ -24,10 +26,10 @@ export class RadioListeningTracker {
       this.previous = null;
     }
     const previous = this.previous;
-    if (this.session && previous?.playing) {
+    if (this.session && previous?.counting) {
       const elapsed = Math.max(0, now - previous.time);
       const progress = (state.position - previous.position) * 1000;
-      if (progress > 0 && progress <= elapsed * 1.5 + 400) {
+      if (progress > 0) {
         const listened = Math.min(progress, elapsed);
         if (listened > 0) {
           if (!this.session.started) {
@@ -46,7 +48,7 @@ export class RadioListeningTracker {
         }
       }
     }
-    this.previous = { time: now, position: Number(state.position) || 0, playing: !!state.playing, offline: !!state.offline };
+    this.previous = { time: now, position: Number(state.position) || 0, counting: !!state.active && !!state.audible, offline: !!state.offline };
   }
 
   add(field, amount = 1, at = this.now()) {
@@ -62,10 +64,7 @@ export class RadioListeningTracker {
   event(kind, position) {
     this.sample();
     if (this.session?.started) this.add(kind === 'pause' ? 'pause_count' : 'seek_count');
-    if (this.previous) {
-      if (kind === 'seek') this.previous.position = position;
-      if (kind === 'pause') this.previous.playing = false;
-    }
+    if (kind === 'seek' && this.previous) this.previous.position = position;
     return this.flush();
   }
 
