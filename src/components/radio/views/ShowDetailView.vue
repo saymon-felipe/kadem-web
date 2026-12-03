@@ -122,42 +122,31 @@
             </div>
 
             <div v-if="subscription" class="sub-selectors">
-              <label class="inline-meta-control">
+              <div class="inline-meta-control" role="group" aria-label="Coleção do podcast">
                 <font-awesome-icon icon="folder" />
                 <span class="control-label">Pasta</span>
-                <select
-                  :value="subscription.collection_id || ''"
-                  class="inline-select"
-                  aria-label="Coleção do podcast"
-                  @change="handleCollectionChange($event.target.value)"
-                >
-                  <option value="">Sem pasta</option>
-                  <option
-                    v-for="col in podcastCollections"
-                    :key="col.id"
-                    :value="col.id"
-                  >
-                    {{ col.name }}
-                  </option>
-                </select>
-              </label>
+                <CustomDropdown
+                  class="inline-dropdown"
+                  :model-value="selectedCollectionOption"
+                  :options="collectionOptions"
+                  :menu-min-width="180"
+                  @change="handleCollectionChange($event.id)"
+                />
+              </div>
 
               <span class="control-divider" aria-hidden="true"></span>
 
-              <label class="inline-meta-control">
+              <div class="inline-meta-control" role="group" aria-label="Velocidade padrão do show">
                 <font-awesome-icon icon="gauge-high" />
                 <span class="control-label">Velocidade</span>
-                <select
-                  :value="String(subscription.default_playback_rate || 1)"
-                  class="inline-select"
-                  aria-label="Velocidade padrão do show"
-                  @change="handleRateChange($event.target.value)"
-                >
-                  <option v-for="rate in speedOptions" :key="rate" :value="String(rate)">
-                    {{ rate }}x
-                  </option>
-                </select>
-              </label>
+                <CustomDropdown
+                  class="inline-dropdown"
+                  :model-value="selectedRateOption"
+                  :options="rateOptions"
+                  :menu-min-width="96"
+                  @change="handleRateChange($event.id)"
+                />
+              </div>
 
               <button
                 type="button"
@@ -415,6 +404,7 @@
 
 <script>
 import KademTabs from '@/components/ui/KademTabs.vue';
+import CustomDropdown from '@/components/ui/CustomDropdown.vue';
 import ConfirmationModal from '@/components/ConfirmationModal.vue';
 import YoutubePlaybackBadge from '../player/YoutubePlaybackBadge.vue';
 import DownloadProgressRing from '../player/DownloadProgressRing.vue';
@@ -450,7 +440,7 @@ function stripHtmlTags(raw) {
 
 export default {
   name: 'ShowDetailView',
-  components: { KademTabs, ConfirmationModal, YoutubePlaybackBadge, DownloadProgressRing },
+  components: { KademTabs, CustomDropdown, ConfirmationModal, YoutubePlaybackBadge, DownloadProgressRing },
   props: {
     showId: { type: String, default: '' },
     initialShow: { type: Object, default: null },
@@ -569,6 +559,23 @@ export default {
       return (this.podcasts.collections || []).filter(
         (col) => !col.scope || col.scope === 'all' || col.scope === 'podcast',
       );
+    },
+    collectionOptions() {
+      return [
+        { id: '', name: 'Sem pasta' },
+        ...this.podcastCollections.map((col) => ({ id: col.id, name: col.name })),
+      ];
+    },
+    selectedCollectionOption() {
+      const current = String(this.subscription?.collection_id || '');
+      return this.collectionOptions.find((opt) => String(opt.id) === current) || this.collectionOptions[0];
+    },
+    rateOptions() {
+      return this.speedOptions.map((rate) => ({ id: String(rate), name: `${rate}x` }));
+    },
+    selectedRateOption() {
+      const current = String(this.subscription?.default_playback_rate || 1);
+      return this.rateOptions.find((opt) => opt.id === current) || this.rateOptions[1];
     },
     cleanShowDescription() {
       return stripHtmlTags(this.showData?.description || '');
@@ -1158,19 +1165,32 @@ export default {
   color: var(--text-muted);
 }
 
-.inline-select {
+.inline-dropdown {
+  width: auto;
+}
+
+.inline-dropdown :deep(.dropdown-trigger) {
+  min-height: 28px;
+  padding: 0 var(--space-2);
   border: none;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--text-primary);
   font-size: 0.82rem;
   font-weight: 600;
-  outline: none;
-  cursor: pointer;
+  gap: 6px;
+  box-shadow: none;
 }
 
-.inline-select option {
-  background: var(--surface-0);
-  color: var(--text-primary);
+.inline-dropdown :deep(.dropdown-trigger:hover),
+.inline-dropdown :deep(.dropdown-trigger.is-open) {
+  background: var(--surface-2);
+  box-shadow: none;
+}
+
+.inline-dropdown :deep(.arrow-icon) {
+  margin-left: 0;
+  color: var(--text-muted);
 }
 
 .control-divider {

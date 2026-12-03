@@ -859,6 +859,9 @@ async function processTaskItem(task) {
     if (task.type === 'RADIO_REACTION') {
       const { data } = await api.put('/radio/insights/reaction', payload);
       await radioInsightsRepository.acknowledgeReaction(user_id, payload, data);
+    } else if (task.type === 'RADIO_GENRE') {
+      const { data } = await api.put('/radio/insights/genre', payload);
+      await radioInsightsRepository.acknowledgeGenre(user_id, payload, data);
     } else {
       const item = Object.fromEntries(['song', 'client_id', 'event_date', 'last_played_at', ...LISTENING_COUNTERS].map(key => [key, payload[key]]));
       await api.put('/radio/insights/listening', { items: [item] });
@@ -1009,7 +1012,8 @@ export const syncService = {
               const current = await db.syncQueue.get(task.id);
               if (!current || current.status === "FAILED") continue;
             }
-            if (!isReceiptTask && task.type !== "MOVE_FINANCE_TRANSACTIONS" && error.response && (error.response.status === 403 || error.response.status === 404)) {
+            if (!isReceiptTask && task.type !== "MOVE_FINANCE_TRANSACTIONS" && task.type !== "RADIO_GENRE" &&
+                error.response && (error.response.status === 403 || error.response.status === 404)) {
               console.warn(`[SyncService] Erro Fatal (${error.response.status}). Removendo tarefa ${task.type}.`);
               await syncQueueRepository.deleteTask(task.id);
 

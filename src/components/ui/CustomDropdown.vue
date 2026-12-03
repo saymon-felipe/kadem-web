@@ -51,6 +51,11 @@ export default {
         labelKey: {
             type: String,
             default: 'name'
+        },
+        // Largura mínima do menu (px) para gatilhos compactos; 0 = largura do gatilho.
+        menuMinWidth: {
+            type: Number,
+            default: 0
         }
     },
     emits: ['update:modelValue', 'change'],
@@ -97,7 +102,7 @@ export default {
 
             const rect = this.overlay_rect(trigger);
             const { width: viewport_width, height: viewport_height } = this.overlay_viewport();
-            const width = Math.min(rect.width, Math.max(0, viewport_width - 16));
+            const width = Math.min(Math.max(rect.width, this.menuMinWidth), Math.max(0, viewport_width - 16));
             const left = Math.max(8, Math.min(rect.left, viewport_width - width - 8));
             const space_below = viewport_height - rect.bottom - 8;
             const space_above = rect.top - 8;

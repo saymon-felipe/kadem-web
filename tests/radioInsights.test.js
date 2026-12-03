@@ -101,12 +101,33 @@ test('Dexie v24 → v25: curtidas offline, contador compartilhado entre abas, pu
     await old.global_audio_cache.put({ youtube_id: song.youtube_id, audio_blob: new Blob(['offline']) });
     await old.syncQueue.add({ type: 'CREATE_PLAYLIST', payload: { name: 'Pendente' }, timestamp: new Date().toISOString() });
     old.close(); await db.open();
-    assert.equal(db.verno, 31);
+    assert.equal(db.verno, 32);
     assert.equal((await db.global_audio_cache.get(song.youtube_id)).audio_blob.size, 7);
     assert.equal(await db.syncQueue.count(), 1);
     await db.syncQueue.clear();
     const { radioInsightsRepository: repo } = await server.ssrLoadModule('/src/services/localData/radioInsightsRepository.js');
     const { syncQueueRepository: queue } = await server.ssrLoadModule('/src/services/localData/syncQueueRepository.js');
+    const genre = await repo.setGenre(1, song, 'Rock');
+    const sentGenre = (await queue.getPendingTasks())[0];
+    await repo.setGenre(1, song, null);
+    await repo.mergeGenres(1, [{ ...song, genre: 'Jazz', updated_at: new Date(Date.now() + 1000).toISOString() }]);
+    await repo.acknowledgeGenre(1, sentGenre.payload, { ...song, genre: 'Rock', updated_at: genre.updated_at });
+    await repo.deleteAcknowledgedTask(sentGenre);
+    assert.equal((await repo.getGenres(1))[0].genre, null);
+    assert.equal(await db.syncQueue.count(), 1);
+    await queue.clearSyncQueue({ preserveRadioInsights: true });
+    assert.equal(await db.syncQueue.count(), 1, 'genre outbox survives logout');
+    await db.syncQueue.clear();
+    await repo.saveRangeStatistics(1, '7', { year: 2026, start_date: '2026-01-01', end_date: '2026-01-07' });
+    assert.equal(await repo.getRangeStatistics(1, '7', '2026-01-02', '2026-01-08'), null);
+    assert.equal(await repo.getRangeStatistics(2, '7', '2026-01-01', '2026-01-07'), null);
+    assert.ok(await repo.getRangeStatistics(1, '7', '2026-01-01', '2026-01-07'));
+    await repo.saveStatistics(1, { year: 2026, totals: { play_count: 99 } });
+    assert.equal(await repo.getRangeStatistics(1, 'retrospective', '2026-01-01', '2026-11-30'), null);
+    const recap = await repo.saveRangeStatistics(1, 'retrospective', { year: 2026, start_date: '2026-01-01', end_date: '2026-11-30', totals: { play_count: 5 } });
+    assert.ok(recap.fetched_at);
+    assert.equal((await repo.getStatistics(1, 2026)).totals.play_count, 99);
+    assert.equal((await repo.getRangeStatistics(1, 'retrospective', '2026-01-01', '2026-11-30')).totals.play_count, 5);
     const first = await repo.setReaction(1, { ...song, playlist_id: 1 }, 1);
     const sent = (await queue.getPendingTasks())[0];
     const second = await repo.setReaction(1, { ...song, playlist_id: 2 }, -1);
@@ -145,6 +166,7 @@ test('Dexie v24 → v25: curtidas offline, contador compartilhado entre abas, pu
         if (!changed) { changed = true; await repo.setReaction(1, song, 1); }
         return { data: { ...song, reaction: payload.reaction, updated_at: payload.updated_at } };
       }
+      if (url.endsWith('/genre')) return { data: { ...song, genre: payload.genre, updated_at: payload.updated_at } };
       return { data: { accepted: 1 } };
     };
     await syncService.processSyncQueue();
@@ -156,5 +178,9 @@ test('Dexie v24 → v25: curtidas offline, contador compartilhado entre abas, pu
     auth.user = { id: 2 };
     await syncService.processSyncQueue();
     assert.equal(await db.syncQueue.count(), 0);
+    await repo.setGenre(2, song, 'Jazz');
+    await syncService.processSyncQueue();
+    assert.equal(posts.at(-1).url, '/radio/insights/genre');
+    assert.equal((await repo.getGenres(2))[0].pending_sync, false);
   } finally { if (pinia) disposePinia(pinia); await db?.delete(); await server.close(); delete globalThis.Audio; delete globalThis.localStorage; }
 });

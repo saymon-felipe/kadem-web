@@ -163,6 +163,11 @@ db.version(31).stores({
   radio_discovery_cache: "&cache_key, namespace, expires_at",
 });
 
+db.version(32).stores({
+  radio_genres: "[user_id+youtube_id], user_id",
+  radio_statistics_ranges: "[user_id+slot], user_id",
+});
+
 function canUseBrowserStorage() {
   return typeof window !== "undefined" && typeof window.sessionStorage !== "undefined";
 }

@@ -4,7 +4,7 @@ import { compactSong } from '../../utils/radioSong.js';
 export { compactSong } from '../../utils/radioSong.js';
 
 export const LISTENING_COUNTERS = ['play_count', 'completed_count', 'skipped_count', 'pause_count', 'seek_count', 'listened_ms', 'offline_ms'];
-export const isRadioInsightsTask = (task) => ['RADIO_REACTION', 'RADIO_LISTENING'].includes(task.type);
+export const isRadioInsightsTask = (task) => ['RADIO_REACTION', 'RADIO_GENRE', 'RADIO_LISTENING'].includes(task.type);
 
 export const radioInsightsRepository = {
   async getReactions(user_id) {
@@ -46,6 +46,36 @@ export const radioInsightsRepository = {
     });
   },
 
+  async getGenres(user_id) {
+    return db.radio_genres.where('user_id').equals(user_id).toArray();
+  },
+  async setGenre(user_id, track, genre) {
+    const song = compactSong(track);
+    return db.transaction('rw', db.radio_genres, db.syncQueue, async () => {
+      const previous = await db.radio_genres.get([user_id, song.youtube_id]);
+      const updated_at = new Date(Math.max(Date.now(), new Date(previous?.updated_at || 0).getTime() + 1)).toISOString();
+      const row = { ...song, user_id, genre, updated_at, pending_sync: true };
+      await db.radio_genres.put(row);
+      await syncQueueRepository.addSyncQueueTask({ type: 'RADIO_GENRE', payload: { user_id, song, genre, updated_at }, compact_key: `radio-genre:${user_id}:${song.youtube_id}` });
+      return row;
+    });
+  },
+  async mergeGenres(user_id, items) {
+    await db.transaction('rw', db.radio_genres, async () => {
+      for (const item of items) {
+        const local = await db.radio_genres.get([user_id, item.youtube_id]);
+        if (local?.pending_sync || (local && new Date(local.updated_at) > new Date(item.updated_at))) continue;
+        await db.radio_genres.put({ ...compactSong(item), user_id, genre: item.genre, updated_at: item.updated_at, pending_sync: false });
+      }
+    });
+  },
+  async acknowledgeGenre(user_id, sent, remote) {
+    await db.transaction('rw', db.radio_genres, async () => {
+      const local = await db.radio_genres.get([user_id, sent.song.youtube_id]);
+      if (local?.updated_at !== sent.updated_at) return;
+      await db.radio_genres.put({ ...compactSong(remote), user_id, genre: remote.genre, updated_at: remote.updated_at, pending_sync: false });
+    });
+  },
   async addListening(user_id, deltas) {
     return db.transaction('rw', db.radio_clients, db.radio_listening_daily, db.syncQueue, async () => {
       let client = await db.radio_clients.get(user_id);
@@ -79,15 +109,26 @@ export const radioInsightsRepository = {
     await db.transaction('rw', db.syncQueue, async () => {
       const current = await db.syncQueue.get(task.id);
       if (!current) return;
-      const marker = task.type === 'RADIO_REACTION' ? 'updated_at' : 'revision';
+      const marker = task.type !== 'RADIO_LISTENING' ? 'updated_at' : 'revision';
       if (current.payload[marker] === task.payload[marker]) await db.syncQueue.delete(task.id);
     });
   },
 
+  async getRangeStatistics(user_id, slot, start_date, end_date) {
+    const row = await db.radio_statistics_ranges.get([user_id, slot]);
+    return row?.start_date === start_date && row?.end_date === end_date ? row : null;
+  },
+  async saveRangeStatistics(user_id, slot, data) {
+    const row = { ...data, user_id, slot, fetched_at: new Date().toISOString() };
+    await db.radio_statistics_ranges.put(row);
+    return row;
+  },
   async getStatistics(user_id, year) {
     return db.radio_statistics.get([user_id, year]);
   },
   async saveStatistics(user_id, data) {
-    await db.radio_statistics.put({ ...data, user_id, fetched_at: new Date().toISOString() });
+    const row = { ...data, user_id, fetched_at: new Date().toISOString() };
+    await db.radio_statistics.put(row);
+    return row;
   },
 };
