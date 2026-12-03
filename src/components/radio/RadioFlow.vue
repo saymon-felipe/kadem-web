@@ -405,6 +405,15 @@ import defaultCoverDark from "@/assets/images/system-background-black.webp";
 import defaultAvatar from "@/assets/images/kadem-default-playlist.jpg";
 import kademDefaultMusic from "@/assets/images/kadem-default-music.jpg";
 
+const RADIO_FLOW_TAB_STORAGE_KEY = "radio_flow";
+const RADIO_FLOW_TABS = ["discover", "music", "podcasts", "insights"];
+
+// Reabre na seção do rail em que o usuário estava antes do F5 (mesmo padrão do Nexo).
+function restoreRadioFlowTab() {
+  const savedTab = usePlayerStore().active_app_tabs?.[RADIO_FLOW_TAB_STORAGE_KEY];
+  return RADIO_FLOW_TABS.includes(savedTab) ? savedTab : "discover";
+}
+
 export default {
   mixins: [mobileNavigationMixin],
   mobileBackPriority: 20,
@@ -449,7 +458,7 @@ export default {
   },
   data() {
     return {
-      nav_stack: [{ type: "discover" }],
+      nav_stack: [{ type: restoreRadioFlowTab() }],
       nav_index: 0,
       unified_search_query: "",
 
@@ -650,6 +659,9 @@ export default {
       if (!desktop && this.drawer_open) {
         this.drawer_open = false;
       }
+    },
+    active_rail_section(section) {
+      usePlayerStore().setActiveAppTab(RADIO_FLOW_TAB_STORAGE_KEY, section);
     },
     reactions: {
       deep: true,
