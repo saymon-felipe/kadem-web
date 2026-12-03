@@ -494,8 +494,8 @@
                           <span :style="{ width: `${trackBarWidth(track)}%` }"></span>
                         </div>
                       </div>
-                      <span v-if="genreFor(track)" class="genre-badge-readonly">{{ genreFor(track) }}</span>
                       <TrackReaction :track="track" />
+                      <span v-if="genreFor(track)" class="genre-badge-readonly">{{ genreFor(track) }}</span>
                     </div>
                   </li>
                 </ol>
@@ -614,6 +614,8 @@
                 </div>
 
                 <div class="track-right-controls">
+                  <!-- Ações variáveis à esquerda; o gênero fica fixo na borda direita -->
+                  <TrackReaction :track="track" />
                   <div class="genre-dropdown-wrap">
                     <SearchableDropdown
                       :model-value="genreFor(track) || ''"
@@ -627,7 +629,6 @@
                       @change="(val) => onSelectGenre(track, val)"
                     />
                   </div>
-                  <TrackReaction :track="track" />
                 </div>
               </div>
             </li>
