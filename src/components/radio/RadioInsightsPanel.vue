@@ -344,19 +344,19 @@
                     <template v-if="topGenre">
                       <div class="top-genre-hero">
                         <p class="genre-name">{{ topGenre.genre }}</p>
-                        <span class="genre-plays">{{ formatNumber(topGenre.play_count) }} reproduções</span>
+                        <span class="genre-plays">{{ formatTime(topGenre.listened_ms) }} · {{ formatNumber(topGenre.play_count) }} reproduções</span>
                       </div>
                       <ul v-if="topGenres.length > 1" class="genre-bars" aria-label="Distribuição de gêneros">
                         <li v-for="(g, idx) in topGenres" :key="g.genre" class="genre-bar-row">
                           <div class="genre-bar-labels">
                             <span class="genre-bar-name">{{ g.genre }}</span>
-                            <span class="genre-bar-count">{{ formatNumber(g.play_count) }}</span>
+                            <span class="genre-bar-count">{{ formatTime(g.listened_ms) }} · {{ formatNumber(g.play_count) }}</span>
                           </div>
                           <div class="genre-bar-track">
                             <span
                               class="genre-bar-fill"
                               :class="`tone-${idx}`"
-                              :style="{ width: `${Math.max(8, (g.play_count / topGenre.play_count) * 100)}%` }"
+                              :style="{ width: `${genreBarWidth(g)}%` }"
                             ></span>
                           </div>
                         </li>
@@ -470,8 +470,8 @@
                           <span v-if="track.channel">{{ decode_html_entities(track.channel) }} · </span>
                           <span>{{ formatNumber(track.play_count) }} reproduções · {{ formatTime(track.listened_ms) }}</span>
                         </small>
-                        <div v-if="topTrack?.play_count" class="track-intensity-bar" aria-hidden="true">
-                          <span :style="{ width: `${Math.max(6, (track.play_count / topTrack.play_count) * 100)}%` }"></span>
+                        <div v-if="topTrack" class="track-intensity-bar" aria-hidden="true">
+                          <span :style="{ width: `${trackBarWidth(track)}%` }"></span>
                         </div>
                       </div>
                       <span v-if="genreFor(track)" class="genre-badge-readonly">{{ genreFor(track) }}</span>
@@ -588,8 +588,8 @@
                       · {{ formatNumber(track.skipped_count) }} {{ track.skipped_count === 1 ? 'pulo' : 'pulos' }}
                     </span>
                   </small>
-                  <div v-if="isRanking && topTrack?.play_count" class="track-intensity-bar" aria-hidden="true">
-                    <span :style="{ width: `${Math.max(6, (track.play_count / topTrack.play_count) * 100)}%` }"></span>
+                  <div v-if="isRanking && topTrack" class="track-intensity-bar" aria-hidden="true">
+                    <span :style="{ width: `${trackBarWidth(track)}%` }"></span>
                   </div>
                 </div>
 
@@ -601,8 +601,9 @@
                       searchable
                       search-placeholder="Buscar gênero..."
                       placeholder="Classificar gênero"
-                      :trigger-title="`Gênero de ${trackTitle(track)}`"
+                      :trigger-title="genreTitleFor(track)"
                       class="insights-genre-dropdown"
+                      :class="{ 'is-auto-genre': isAutoGenre(track) }"
                       @change="(val) => onSelectGenre(track, val)"
                     />
                   </div>
@@ -838,6 +839,22 @@ function formatTime(ms) {
   if (minutes > 0 || !ms) return `${minutes} min`;
   return `${Math.ceil(ms / 1000)} s`;
 }
+function trackBarWidth(track) {
+  const top = topTrack.value;
+  if (!top) return 0;
+  const ratio = (top.listened_ms || 0) > 0
+    ? (track.listened_ms || 0) / top.listened_ms
+    : ((top.play_count || 0) > 0 ? (track.play_count || 0) / top.play_count : 0);
+  return Math.min(100, Math.max(6, Math.round(ratio * 100)));
+}
+function genreBarWidth(genreItem) {
+  const top = topGenre.value;
+  if (!top) return 0;
+  const ratio = (top.listened_ms || 0) > 0
+    ? (genreItem.listened_ms || 0) / top.listened_ms
+    : ((top.play_count || 0) > 0 ? (genreItem.play_count || 0) / top.play_count : 0);
+  return Math.min(100, Math.max(8, Math.round(ratio * 100)));
+}
 const chartDescription = computed(() => buckets.value.map(bucket => `${bucket.name}: ${formatTime(bucket.value)}`).join('; '));
 const formatUpdated = (value) => new Date(value).toLocaleString('pt-BR', {
   day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
@@ -988,6 +1005,13 @@ const genreFor = (track) => {
   const saved = owned.value && store.genres?.[track.youtube_id];
   return saved ? saved.genre : track.genre;
 };
+const isAutoGenre = (track) => {
+  const saved = owned.value && store.genres?.[track.youtube_id];
+  return !saved && track.genre_source === 'auto' && !!track.genre;
+};
+const genreTitleFor = (track) => (isAutoGenre(track)
+  ? `Gênero identificado automaticamente: ${track.genre} · clique para alterar`
+  : `Gênero de ${trackTitle(track)}`);
 
 function genreOptionsFor(track) {
   const current = genreFor(track);

@@ -40,9 +40,9 @@ function adjustGenreTotals(genresList, tracks, youtubeId, prevGenre, nextGenre) 
   }
 
   return baseGenres
-    .filter(item => item.genre && (Number(item.play_count) || 0) > 0)
-    .sort((a, b) => (b.play_count - a.play_count)
-      || ((b.listened_ms || 0) - (a.listened_ms || 0))
+    .filter(item => item.genre && ((Number(item.listened_ms) || 0) > 0 || (Number(item.play_count) || 0) > 0))
+    .sort((a, b) => ((Number(b.listened_ms) || 0) - (Number(a.listened_ms) || 0))
+      || ((Number(b.play_count) || 0) - (Number(a.play_count) || 0))
       || a.genre.toLowerCase().localeCompare(b.genre.toLowerCase()));
 }
 
@@ -187,16 +187,30 @@ export const useRadioInsightsStore = defineStore('radioInsights', {
       if (!user_id) return { statistics: null, error: 'Sessão indisponível.' };
       const { start_date, end_date } = getRadioRetrospectivePeriod(year);
       const slot = 'retrospective';
-      let statistics = await repository.getRangeStatistics(user_id, slot, start_date, end_date) || null;
+      await this.loadLocal();
+      if (useAuthStore().user?.id !== user_id) return { statistics: null, error: 'Sessão alterada.' };
+      const cached = await repository.getRangeStatistics(user_id, slot, start_date, end_date)
+        || await repository.getStatistics(user_id, year)
+        || null;
+      let statistics = cached ? applyPendingGenres(cached, this.genres) : null;
       if (useAuthStore().user?.id !== user_id) return { statistics: null, error: 'Sessão alterada.' };
       if (!useUtilsStore().connection.connected) return { statistics, error: '' };
       try {
         await syncService.processSyncQueue();
+        await this.pullGenres(user_id);
         if (useAuthStore().user?.id !== user_id) return { statistics: null, error: 'Sessão alterada.' };
         const { data } = await api.get('/radio/insights/statistics', { params: { year, start_date, end_date } });
         if (useAuthStore().user?.id !== user_id) return { statistics: null, error: 'Sessão alterada.' };
         if (data?.start_date !== start_date || data?.end_date !== end_date) throw new Error('Período retornado inválido.');
-        statistics = await repository.saveRangeStatistics(user_id, slot, data);
+        const saved = await repository.saveRangeStatistics(user_id, slot, data);
+        const annualPayload = { ...data };
+        delete annualPayload.start_date;
+        delete annualPayload.end_date;
+        const savedAnnual = await repository.saveStatistics(user_id, annualPayload);
+        statistics = applyPendingGenres(saved, this.genres);
+        if (this.owner_id === user_id && this.statistics && !this.statistics.start_date && this.statistics.year === year) {
+          this.statistics = applyPendingGenres(savedAnnual, this.genres);
+        }
         return { statistics, error: '' };
       } catch (error) {
         console.warn('[Radio Flow] Retrospectiva:', error);

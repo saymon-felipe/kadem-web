@@ -5,6 +5,7 @@
     :show-header="false"
     size="full"
     mobile-variant="center"
+    backdrop-class="retrospective-backdrop"
     custom-class="retrospective-modal"
     body-class="retrospective-body"
     @close="$emit('close')"
@@ -124,7 +125,7 @@
                     <span class="kinetic-line" style="--d: 2"><span><em>seu {{ year }}.</em></span></span>
                   </h1>
                   <div class="meta-pills kinetic-item" style="--d: 3">
-                    <span class="glass-pill">1º de janeiro — 30 de novembro de {{ year }}</span>
+                    <span class="glass-pill">{{ periodRangeLabel }}</span>
                     <span v-if="cachedAt" class="glass-pill muted">Salvo em {{ cachedAt }}</span>
                   </div>
                 </div>
@@ -310,9 +311,11 @@
                     {{ decode(topTrack.channel) }}
                   </p>
                   <div class="meta-pills kinetic-item" style="--d: 4">
-                    <span class="glass-pill highlight">{{ number(topTrack.play_count || 0) }} reproduções</span>
-                    <span v-if="topTrack.listened_ms" class="glass-pill">
-                      {{ formatMinutesLabel(topTrack.listened_ms) }}
+                    <span v-if="topTrack.listened_ms" class="glass-pill highlight">
+                      {{ formatMinutesLabel(topTrack.listened_ms) }} ouvidos
+                    </span>
+                    <span class="glass-pill" :class="{ highlight: !topTrack.listened_ms }">
+                      {{ number(topTrack.play_count || 0) }} reproduções
                     </span>
                   </div>
                 </div>
@@ -330,7 +333,12 @@
                     <span class="kinetic-line" style="--d: 2"><span><em>{{ topGenre.genre }}</em></span></span>
                   </h1>
                   <p class="description kinetic-item" style="--d: 3">
-                    {{ number(topGenre.play_count) }} reproduções entre as faixas classificadas.
+                    <template v-if="topGenre.listened_ms">
+                      {{ formatMinutesLabel(topGenre.listened_ms) }} ouvidos · {{ number(topGenre.play_count) }} reproduções entre as faixas classificadas.
+                    </template>
+                    <template v-else>
+                      {{ number(topGenre.play_count) }} reproduções entre as faixas classificadas.
+                    </template>
                   </p>
                 </div>
 
@@ -342,14 +350,14 @@
                   <div class="recap-genre-bars">
                     <div v-for="(g, idx) in topGenres" :key="g.genre" class="recap-genre-row">
                       <div class="recap-genre-head">
-                        <span>#{{ idx + 1 }} {{ g.genre }}</span>
-                        <span>{{ number(g.play_count) }}</span>
+                        <span class="recap-genre-name">#{{ idx + 1 }} {{ g.genre }}</span>
+                        <span class="recap-genre-metric">{{ g.listened_ms ? formatMinutesLabel(g.listened_ms) : number(g.play_count) }}</span>
                       </div>
                       <div class="recap-genre-track">
                         <span
                           class="recap-genre-fill"
                           :class="`tone-${idx}`"
-                          :style="{ width: `${Math.max(14, (g.play_count / topGenre.play_count) * 100)}%` }"
+                          :style="{ width: `${genreBarWidth(g)}%` }"
                         ></span>
                       </div>
                     </div>
@@ -424,7 +432,7 @@
                       alt=""
                       @error="coverFallback"
                     />
-                    <div>
+                    <div class="poster-top-track-copy">
                       <small>FAIXA Nº 1</small>
                       <strong>{{ decode(topTrack.title) || 'Mais tocada' }}</strong>
                     </div>
@@ -531,7 +539,18 @@ export default {
     topGenre() { return this.topGenres[0]; },
     playableCount() { return this.tracks.slice(0, 10).filter(track => this.canPlayTrack(track)).length; },
     monthlySeries() {
-      return getRadioInsightsBuckets(this.statistics?.daily || [], { year: this.year }).slice(0, 11);
+      return getRadioInsightsBuckets(this.statistics?.daily || [], { year: this.year });
+    },
+    periodRangeLabel() {
+      const now = new Date();
+      if (this.statistics?.end_date === `${this.year}-11-30`) {
+        return `1º de janeiro — 30 de novembro de ${this.year}`;
+      }
+      if (this.year === now.getFullYear()) {
+        const formattedToday = now.toLocaleDateString('pt-BR', { day: 'numeric', month: 'long' });
+        return `1º de janeiro — ${formattedToday} de ${this.year}`;
+      }
+      return `1º de janeiro — 31 de dezembro de ${this.year}`;
     },
     peakMonth() {
       return this.monthlySeries.filter(month => month.value >= 60000).reduce(
@@ -628,6 +647,14 @@ export default {
       if (mins >= 60) return `${Math.floor(mins / 60)} h ${mins % 60} min`;
       if (mins > 0 || !ms) return `${mins} min`;
       return `${Math.ceil(ms / 1000)} s`;
+    },
+    genreBarWidth(genreItem) {
+      const top = this.topGenre;
+      if (!top) return 14;
+      const ratio = (top.listened_ms || 0) > 0
+        ? (genreItem.listened_ms || 0) / top.listened_ms
+        : ((top.play_count || 0) > 0 ? (genreItem.play_count || 0) / top.play_count : 0);
+      return Math.min(100, Math.max(14, Math.round(ratio * 100)));
     },
     onPosterMove(event) {
       if (this.reducedMotion) return;
@@ -735,13 +762,16 @@ export default {
           ctx.fillText(title, 130, 1502);
           ctx.fillStyle = '#c9c2e8';
           ctx.font = '28px sans-serif';
-          const detail = `${this.number(this.topTrack.play_count || 0)} reproduções${this.topGenre ? ` · Gênero nº 1: ${this.topGenre.genre}` : ''}`;
+          const trackMetric = this.topTrack.listened_ms
+            ? `${this.formatMinutesLabel(this.topTrack.listened_ms)} · ${this.number(this.topTrack.play_count || 0)} reproduções`
+            : `${this.number(this.topTrack.play_count || 0)} reproduções`;
+          const detail = `${trackMetric}${this.topGenre ? ` · Gênero nº 1: ${this.topGenre.genre}` : ''}`;
           ctx.fillText(detail, 130, 1554);
         }
 
         ctx.fillStyle = '#c1bde1';
         ctx.font = '28px sans-serif';
-        ctx.fillText(`1º de janeiro a 30 de novembro de ${this.year}`, 90, 1770);
+        ctx.fillText(this.periodRangeLabel, 90, 1770);
 
         const blob = await new Promise((resolve, reject) => canvas.toBlob(
           result => result ? resolve(result) : reject(new Error('Falha ao gerar imagem')), 'image/png',
@@ -820,20 +850,6 @@ export default {
 </script>
 
 <style scoped>
-:global(.retrospective-modal) {
-  width: min(1140px, 95vw);
-  max-width: none;
-  padding: 0;
-  overflow: hidden;
-  background: #080814;
-  border: 1px solid rgba(167, 139, 250, 0.3);
-  box-shadow: 0 32px 96px rgba(0, 0, 0, 0.8);
-}
-
-:global(.retrospective-body) {
-  padding: 0;
-}
-
 .sr-only {
   position: absolute;
   width: 1px;
@@ -850,7 +866,10 @@ export default {
 .retrospective {
   position: relative;
   isolation: isolate;
-  min-height: min(700px, 90vh);
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: min(680px, 88dvh);
+  max-height: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -863,6 +882,7 @@ export default {
 .controls {
   position: relative;
   z-index: 4;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 16px;
@@ -873,17 +893,20 @@ export default {
   display: flex;
   align-items: center;
   gap: 11px;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
 .logo {
   width: 72px;
   max-height: 26px;
+  flex-shrink: 0;
   object-fit: contain;
   object-position: left center;
 }
 
 .brand-divider {
+  flex-shrink: 0;
   color: rgba(255, 255, 255, 0.3);
   font-weight: 700;
 }
@@ -905,6 +928,7 @@ export default {
 .icon-button {
   display: grid;
   place-items: center;
+  flex-shrink: 0;
   width: 38px;
   height: 38px;
   padding: 0;
@@ -934,6 +958,7 @@ export default {
 .progress {
   position: relative;
   z-index: 4;
+  flex-shrink: 0;
   display: flex;
   gap: 6px;
   padding: 0 34px;
@@ -975,11 +1000,13 @@ export default {
 .stage-viewport {
   position: relative;
   z-index: 2;
-  flex: 1;
+  flex: 1 1 auto;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  flex-direction: column;
   min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
   padding: 20px clamp(24px, 6vw, 74px);
   cursor: pointer;
 }
@@ -987,6 +1014,8 @@ export default {
 .scene-transition-shell {
   width: 100%;
   max-width: 980px;
+  margin: auto 0;
+  align-self: center;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1054,12 +1083,14 @@ export default {
 
 .hero-display {
   margin: 16px 0 16px;
-  font-size: clamp(2.4rem, 5.4vw, 4.6rem);
+  font-size: clamp(2.2rem, 5.2vw, 4.5rem);
   font-weight: 850;
-  line-height: 1.02;
-  letter-spacing: -0.055em;
+  line-height: 1.08;
+  letter-spacing: -0.045em;
   color: #ffffff;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
+  max-width: 100%;
 }
 
 .hero-display em {
@@ -1171,12 +1202,18 @@ export default {
 }
 
 .portrait-caption strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 0.95rem;
   font-weight: 800;
   color: #ffffff;
 }
 
 .portrait-caption span {
+  flex-shrink: 0;
+  white-space: nowrap;
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -1326,6 +1363,18 @@ export default {
   font-size: 9px;
   font-weight: 900;
   letter-spacing: 0.1em;
+  white-space: nowrap;
+}
+
+.recap-bar-col:first-child .peak-badge {
+  left: 0;
+  transform: none;
+}
+
+.recap-bar-col:last-child .peak-badge {
+  left: auto;
+  right: 0;
+  transform: none;
 }
 
 .recap-bar-track {
@@ -1465,12 +1514,18 @@ export default {
 
 .track-title {
   margin: 14px 0 10px;
-  font-size: clamp(1.9rem, 4.1vw, 3.3rem);
+  font-size: clamp(1.75rem, 3.8vw, 3.1rem);
   font-weight: 850;
-  line-height: 1.06;
-  letter-spacing: -0.04em;
+  line-height: 1.12;
+  letter-spacing: -0.035em;
   color: #ffffff;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  max-width: 100%;
 }
 
 /* ---- 6. Gênero: Card Quadrado de Ranking ---- */
@@ -1512,9 +1567,26 @@ export default {
 
 .recap-genre-head {
   display: flex;
+  align-items: baseline;
   justify-content: space-between;
+  gap: 12px;
   font-size: 13.5px;
   font-weight: 700;
+}
+
+.recap-genre-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.recap-genre-metric {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: rgba(235, 232, 255, 0.88);
 }
 
 .recap-genre-track {
@@ -1670,6 +1742,12 @@ export default {
   flex-shrink: 0;
 }
 
+.poster-top-track-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+  text-align: left;
+}
+
 .poster-top-track small {
   display: block;
   font-size: 9.5px;
@@ -1684,16 +1762,20 @@ export default {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 180px;
+  max-width: 100%;
 }
 
 /* ---- Footer Controls ---- */
 .controls {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
 }
 
 .chapter-counter {
+  justify-self: start;
+  white-space: nowrap;
   font-size: 11px;
   letter-spacing: 0.16em;
   font-weight: 700;
@@ -1713,6 +1795,7 @@ export default {
 }
 
 .control-buttons {
+  justify-self: center;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1728,48 +1811,314 @@ export default {
   .split-scene,
   .split-scene.split-reverse {
     grid-template-columns: minmax(0, 1fr);
-    gap: 22px;
+    justify-items: center;
+    gap: 20px;
+    text-align: center;
   }
-  .hero-portrait-card {
-    width: 180px;
-    order: -1;
+
+  .scene-copy,
+  .peak-header {
+    align-items: center;
+    text-align: center;
+    width: 100%;
+    max-width: 460px;
   }
-  .track-artwork-card {
-    width: 180px;
+
+  .peak-scene {
+    align-items: center;
+    gap: 18px;
   }
-  .time-dial-card,
-  .variety-stack,
-  .poster-preview {
-    display: none;
+
+  .hero-display {
+    margin: 12px 0 10px;
+    font-size: clamp(1.9rem, 7.6vw, 2.85rem);
   }
-  .genre-square-card {
+
+  .track-title {
+    margin: 10px 0 8px;
+    font-size: clamp(1.4rem, 5.6vw, 2.15rem);
+    text-align: center;
+  }
+
+  .description,
+  .share-hint,
+  .share-message {
+    max-width: 380px;
+    text-align: center;
+    margin-inline: auto;
+    font-size: 14.5px;
+  }
+
+  .meta-pills,
+  .end-actions {
+    justify-content: center;
     width: 100%;
   }
+
+  .stat-cards-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+    width: 100%;
+    max-width: 340px;
+    gap: 10px;
+    margin-top: 14px;
+  }
+
+  .mini-glass-stat {
+    align-items: center;
+    text-align: center;
+    padding: 10px 12px;
+  }
+
+  .hero-portrait-card {
+    width: clamp(156px, 42vw, 200px);
+    order: -1;
+  }
+
+  .portrait-frame {
+    border-radius: 24px;
+    padding: 4px;
+  }
+
+  .portrait-img {
+    border-radius: 20px;
+  }
+
+  .portrait-caption {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    padding: 6px 10px;
+    border-radius: 12px;
+    text-align: center;
+  }
+
+  .portrait-caption strong {
+    max-width: 100%;
+    font-size: 0.84rem;
+  }
+
+  .portrait-caption span {
+    font-size: 0.64rem;
+  }
+
+  .time-dial-card {
+    width: clamp(146px, 38vw, 184px);
+    padding: 14px;
+    border-radius: 24px;
+  }
+
+  .dial-center {
+    font-size: 1rem;
+    gap: 2px;
+  }
+
+  .dial-center strong {
+    font-size: 1.15rem;
+  }
+
+  .dial-center span {
+    font-size: 0.68rem;
+  }
+
+  .recap-chart-card {
+    max-width: 460px;
+    padding: 28px 14px 14px;
+    border-radius: 20px;
+  }
+
+  .recap-month-bars {
+    gap: 5px;
+    height: 124px;
+  }
+
+  .recap-bar-label {
+    font-size: clamp(8px, 2.2vw, 10px);
+    white-space: nowrap;
+  }
+
+  .variety-stack {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+    max-width: 380px;
+    aspect-ratio: auto;
+  }
+
+  .stack-card {
+    position: static;
+    inset: auto;
+    padding: 12px 8px;
+    border-radius: 16px;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    text-align: center;
+  }
+
+  .stack-card.back,
+  .stack-card.mid,
+  .stack-card.front {
+    transform: none;
+    box-shadow: 0 12px 28px rgba(5, 3, 18, 0.35);
+  }
+
+  .stack-card span {
+    font-size: 9px;
+    letter-spacing: 0.08em;
+    line-height: 1.2;
+  }
+
+  .stack-card strong {
+    font-size: 1.35rem;
+    line-height: 1.1;
+  }
+
+  .track-artwork-card {
+    width: clamp(156px, 42vw, 200px);
+  }
+
+  .cover-frame {
+    border-radius: 22px;
+    padding: 4px;
+  }
+
+  .cover {
+    border-radius: 18px;
+  }
+
+  .cover-rank-tag {
+    top: 10px;
+    left: 10px;
+    padding: 4px 10px;
+    font-size: 11px;
+  }
+
+  .genre-square-card {
+    width: 100%;
+    max-width: 380px;
+    padding: 18px;
+    border-radius: 22px;
+    gap: 14px;
+  }
+
+  .poster-preview {
+    width: 100%;
+    max-width: 360px;
+    padding: 16px 18px;
+    border-radius: 22px;
+    gap: 12px;
+    text-align: left;
+  }
+
+  .poster-stat-big strong {
+    font-size: 2rem;
+  }
+
+  .poster-meta-grid {
+    padding-top: 10px;
+  }
+
   .chapter-name-hud {
     display: none;
   }
 }
 
-@media (max-width: 600px) {
+@media (max-width: 768px) {
   .retrospective {
-    min-height: min(690px, 90dvh);
+    min-height: 100dvh;
+    height: 100dvh;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
   }
+}
+
+@media (max-width: 600px) {
   .topbar,
   .controls {
-    padding: 15px 18px;
+    padding: 12px 16px;
+    gap: 10px;
   }
+
   .progress {
-    padding: 0 18px;
+    padding: 0 16px;
+    gap: 4px;
   }
+
   .stage-viewport {
-    padding: 16px 18px;
+    padding: 12px 16px;
   }
+
   .logo {
-    width: 58px;
+    width: 56px;
   }
+
   .brand-tag {
-    font-size: 8.5px;
-    letter-spacing: 0.12em;
+    font-size: 9px;
+    letter-spacing: 0.1em;
+  }
+
+  .eyebrow-pill {
+    padding: 5px 11px;
+    font-size: 10px;
+    letter-spacing: 0.13em;
+  }
+
+  .glass-pill {
+    padding: 6px 12px;
+    font-size: 12px;
+  }
+
+  .end-actions {
+    flex-direction: column;
+    align-items: stretch;
+    max-width: 340px;
+    margin-top: 16px;
+    gap: 10px;
+  }
+
+  .share-button,
+  .play-button {
+    width: 100%;
+    justify-content: center;
+    min-height: 44px;
+    padding: 10px 18px;
+    font-size: 0.88rem;
+  }
+
+  .recap-chart-card {
+    padding: 26px 10px 12px;
+  }
+
+  .recap-month-bars {
+    gap: 3px;
+    height: 112px;
+  }
+
+  .pause-button {
+    width: 42px;
+    height: 42px;
+  }
+}
+
+@media (max-height: 700px) and (min-width: 821px) {
+  .topbar,
+  .controls {
+    padding: 14px 28px;
+  }
+
+  .stage-viewport {
+    padding: 12px clamp(24px, 5vw, 60px);
+  }
+
+  .hero-display {
+    margin: 10px 0;
+    font-size: clamp(2rem, 4.4vw, 3.6rem);
   }
 }
 </style>

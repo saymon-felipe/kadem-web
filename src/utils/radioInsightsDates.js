@@ -15,7 +15,7 @@ export function getRadioInsightsPeriod(period, year, now = new Date()) {
 }
 
 export function getRadioRetrospectivePeriod(year) {
-  return { year, start_date: `${year}-01-01`, end_date: `${year}-11-30` };
+  return { year, start_date: `${year}-01-01`, end_date: `${year}-12-31` };
 }
 
 export function getRadioInsightsBuckets(daily, period, now = new Date()) {
