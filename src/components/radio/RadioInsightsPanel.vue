@@ -598,7 +598,6 @@
                     <SearchableDropdown
                       :model-value="genreFor(track) || ''"
                       :options="genreOptionsFor(track)"
-                      :disabled="savingTrackId === track.youtube_id"
                       searchable
                       search-placeholder="Buscar gênero..."
                       placeholder="Classificar gênero"
@@ -641,6 +640,7 @@ import RadioRetrospective from './RadioRetrospective.vue';
 import TrackReaction from './TrackReaction.vue';
 import { RADIO_GENRES } from '@/constants/radioGenres';
 import { useAuthStore } from '@/stores/auth';
+import { useAppStore } from '@/stores/app';
 import { useRadioInsightsStore } from '@/stores/radioInsights';
 import { useRadioStore } from '@/stores/radio';
 import { useUtilsStore } from '@/stores/utils';
@@ -654,6 +654,7 @@ import kadem_default_music from '@/assets/images/kadem-default-music.jpg';
 
 const store = useRadioInsightsStore();
 const auth = useAuthStore();
+const app = useAppStore();
 const radio = useRadioStore();
 const player = usePlayerStore();
 const utils = useUtilsStore();
@@ -982,7 +983,6 @@ async function playTop() {
   }
 }
 
-const savingTrackId = ref(null);
 const genreFeedback = ref('');
 const genreFor = (track) => {
   const saved = owned.value && store.genres?.[track.youtube_id];
@@ -1006,23 +1006,13 @@ async function onSelectGenre(track, selectedValue) {
   const userId = auth.user?.id;
   const nextValue = (typeof selectedValue === 'string' ? selectedValue.trim() : '') || null;
   const currentValue = genreFor(track) || null;
-  if (nextValue === currentValue || savingTrackId.value) return;
+  if (nextValue === currentValue) return;
 
-  savingTrackId.value = track.youtube_id;
   genreFeedback.value = '';
-  try {
-    const saved = await store.setGenre(track, nextValue);
-    if (userId !== auth.user?.id) return;
-    if (!saved) {
-      genreFeedback.value = 'Não foi possível salvar o gênero. Tente novamente.';
-      return;
-    }
-    if (connected.value) await refresh();
-    else genreFeedback.value = 'Gênero salvo no dispositivo. O ranking atualiza ao sincronizar.';
-  } finally {
-    if (userId === auth.user?.id && savingTrackId.value === track.youtube_id) {
-      savingTrackId.value = null;
-    }
+  const saved = await store.setGenre(track, nextValue);
+  if (userId !== auth.user?.id) return;
+  if (!saved) {
+    app.showToast({ message: 'Não foi possível salvar o gênero. Tente novamente.', type: 'error' });
   }
 }
 
@@ -1045,7 +1035,6 @@ watch([queryKey, () => auth.user?.id], ([, userId], [, previousUser]) => {
     closeRetrospective();
     retrospectiveMessage.value = '';
     loadingRetrospective.value = false;
-    savingTrackId.value = null;
     genreFeedback.value = '';
     playbackError.value = '';
     refreshError.value = '';

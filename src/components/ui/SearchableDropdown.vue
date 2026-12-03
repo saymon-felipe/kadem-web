@@ -49,7 +49,7 @@
           @click.stop
           v-click-outside="handle_click_outside"
         >
-          <div v-if="searchable" class="dropdown-search-header" @click.stop>
+          <div v-if="searchable" class="dropdown-search-header" @click.stop="focus_search">
             <font-awesome-icon icon="magnifying-glass" class="search-input-icon" />
             <input
               ref="searchInput"
@@ -77,6 +77,7 @@
                 :key="option.value !== undefined ? option.value : idx"
                 class="dropdown-item-row"
                 :class="{ 'is-selected': is_option_selected(option) }"
+                @mousedown.prevent
                 @click.stop="select_option(option)"
               >
                 <div v-if="option.icon" class="item-icon-box">
@@ -213,13 +214,13 @@ export default {
       this.calculate_position();
       this.$nextTick(() => {
         this.calculate_position();
-        if (this.searchable && this.$refs.searchInput) {
-          this.$refs.searchInput.focus();
-        }
       });
 
       window.addEventListener("resize", this.calculate_position, { passive: true });
       window.addEventListener("scroll", this.calculate_position, { passive: true, capture: true });
+    },
+    focus_search() {
+      this.$refs.searchInput?.focus();
     },
     close() {
       this.is_open = false;

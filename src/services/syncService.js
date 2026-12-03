@@ -16,6 +16,7 @@ import { useProjectStore } from "../stores/projects";
 import { useAuthStore } from "../stores/auth";
 import { useUtilsStore } from "../stores/utils";
 import { useRadioStore } from "../stores/radio";
+import { useAppStore } from "../stores/app";
 import { parse_srt } from "../utils/srt_parser";
 import { apiServices } from "../plugins/apiServices";
 import { db } from "../db";
@@ -1033,6 +1034,17 @@ export const syncService = {
 
             const current_retries = task.retry_count || 0;
             const max_retries = 5;
+
+            if (
+              task.type === "RADIO_GENRE" &&
+              task.payload?.user_id === useAuthStore().user?.id &&
+              (current_retries === 0 || current_retries >= max_retries)
+            ) {
+              useAppStore().showToast({
+                message: "Não foi possível sincronizar o gênero da música. A alteração segue salva na fila.",
+                type: "error",
+              });
+            }
 
             const rejectedCorrection = task.type === "CORRECT_FINANCE_RECEIPT" &&
               [400, 403, 404, 410, 422].includes(error.response?.status);
