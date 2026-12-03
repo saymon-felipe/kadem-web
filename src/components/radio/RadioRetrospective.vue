@@ -15,6 +15,8 @@
       :class="{ 'is-paused': paused, 'is-reduced': reducedMotion }"
       :data-chapter="chapter.id"
       :data-direction="direction"
+      :data-track-themed="isTrackThemed ? 'true' : undefined"
+      :style="retrospectiveThemeStyle"
       @keydown.left.prevent="previous"
       @keydown.right.prevent="next"
       @keydown.space.prevent="togglePauseOnKey"
@@ -22,49 +24,13 @@
       @touchstart.passive="onTouchStart"
       @touchend.passive="onTouchEnd"
     >
-      <!-- Palco Cinematográfico: Luzes + Ondas SVG + Morphing Frame que acompanha a alternância esquerda/direita -->
+      <!-- Palco Cinematográfico: Luzes + Ondas Orgânicas Reativas à Batida + Morphing Frame -->
       <div class="cinema-backdrop" aria-hidden="true">
         <div class="light-key"></div>
         <div class="light-fill"></div>
         <div class="light-accent"></div>
 
-        <svg class="sound-ribbons" viewBox="0 0 1200 700" preserveAspectRatio="none">
-          <defs>
-            <linearGradient id="recap-wave-a" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0" />
-              <stop offset="30%" stop-color="#8b5cf6" stop-opacity="0.52" />
-              <stop offset="68%" stop-color="#38bdf8" stop-opacity="0.6" />
-              <stop offset="100%" stop-color="#f0abfc" stop-opacity="0" />
-            </linearGradient>
-            <linearGradient id="recap-wave-b" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stop-color="#355AFD" stop-opacity="0" />
-              <stop offset="40%" stop-color="#22d3ee" stop-opacity="0.42" />
-              <stop offset="75%" stop-color="#c084fc" stop-opacity="0.46" />
-              <stop offset="100%" stop-color="#355AFD" stop-opacity="0" />
-            </linearGradient>
-          </defs>
-          <path
-            class="ribbon-path ribbon-1"
-            d="M-60,470 C220,340 420,585 720,425 C940,305 1080,455 1260,355"
-            fill="none"
-            stroke="url(#recap-wave-a)"
-            stroke-width="2"
-          />
-          <path
-            class="ribbon-path ribbon-2"
-            d="M-60,520 C260,400 460,615 760,460 C960,355 1100,495 1260,415"
-            fill="none"
-            stroke="url(#recap-wave-b)"
-            stroke-width="1.4"
-          />
-          <path
-            class="ribbon-path ribbon-3"
-            d="M-60,205 C240,115 480,285 780,165 C980,90 1120,210 1260,145"
-            fill="none"
-            stroke="url(#recap-wave-b)"
-            stroke-width="1.2"
-          />
-        </svg>
+        <canvas ref="waveCanvas" class="sound-ribbons-canvas" aria-hidden="true"></canvas>
 
         <!-- Ator geométrico que desliza de um lado para o outro e muda de forma entre cenas -->
         <div class="morph-frame">
@@ -80,15 +46,41 @@
           <span class="brand-divider" aria-hidden="true">/</span>
           <span class="brand-tag">RÁDIO FLOW · RETROSPECTIVA {{ year }}</span>
         </div>
-        <button
-          ref="closeButton"
-          type="button"
-          class="icon-button close-btn"
-          aria-label="Fechar retrospectiva"
-          @click="$emit('close')"
-        >
-          <font-awesome-icon icon="xmark" />
-        </button>
+        <div class="topbar-actions">
+          <div class="volume-control" @click.stop>
+            <div class="volume-slider-pop">
+              <input
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                :value="effectiveVolumePercent"
+                class="volume-range-input"
+                aria-label="Volume da retrospectiva"
+                @input="onVolumeInput"
+                @click.stop
+              />
+            </div>
+            <button
+              type="button"
+              class="icon-button"
+              :aria-label="muted ? 'Ativar som da retrospectiva' : 'Silenciar som da retrospectiva'"
+              :title="muted ? 'Ativar som' : 'Silenciar som'"
+              @click.stop="toggleMute"
+            >
+              <font-awesome-icon :icon="volumeIcon" />
+            </button>
+          </div>
+          <button
+            ref="closeButton"
+            type="button"
+            class="icon-button close-btn"
+            aria-label="Fechar retrospectiva"
+            @click="$emit('close')"
+          >
+            <font-awesome-icon icon="xmark" />
+          </button>
+        </div>
       </header>
 
       <!-- Barra de progresso por capítulo -->
@@ -145,10 +137,6 @@
                       class="portrait-img"
                       @error="avatarFallback"
                     />
-                    <div class="portrait-caption">
-                      <strong>{{ firstName || 'Você' }}</strong>
-                      <span>Rádio Flow {{ year }}</span>
-                    </div>
                   </div>
                 </div>
               </div>
@@ -248,7 +236,7 @@
                   <h1 class="hero-display">
                     <span class="kinetic-line" style="--d: 1">
                       <span class="counter-mega">{{ number(displaySongs) }}</span>
-                      <span> <em>músicas</em></span>
+                      <span class="variety-word"><em>músicas</em></span>
                     </span>
                     <span class="kinetic-line" style="--d: 2"><span>diferentes.</span></span>
                   </h1>
@@ -383,7 +371,7 @@
                   <div class="end-actions kinetic-item" style="--d: 4">
                     <button type="button" class="share-button" :disabled="sharing" @click.stop="shareRetrospective">
                       <font-awesome-icon :icon="sharing ? 'spinner' : 'arrow-up-right-from-square'" :spin="sharing" />
-                      <span>{{ sharing ? 'Preparando imagem…' : 'Compartilhar retrospectiva' }}</span>
+                      <span>{{ sharing ? (videoAvailable ? 'Preparando vídeo…' : 'Preparando imagem…') : (videoAvailable ? 'Compartilhar vídeo' : 'Compartilhar retrospectiva') }}</span>
                     </button>
                     <button v-if="playableCount" type="button" class="play-button" @click.stop="$emit('play-top')">
                       <font-awesome-icon icon="play" />
@@ -392,7 +380,7 @@
                   </div>
 
                   <p class="share-hint kinetic-item" style="--d: 4">
-                    Compartilhe a imagem em stories ou status, ou salve no aparelho.
+                    {{ videoAvailable ? 'Compartilhe o vídeo em formato retrato nos stories, status ou salve no aparelho.' : 'Compartilhe a imagem em stories ou status, ou salve no aparelho.' }}
                   </p>
                   <p v-if="shareMessage" class="share-message" role="status">{{ shareMessage }}</p>
                 </div>
@@ -487,12 +475,20 @@ import BaseModal from '@/components/BaseModal.vue';
 import kadem_default_music from '@/assets/images/kadem-default-music.jpg';
 import kadem_default_account from '@/assets/images/kadem-default-account.jpg';
 import kademLogo from '@/assets/images/kadem-logo-branco.png';
+import retrospectiveThemeUrl from '@/assets/audios/retrospective-theme.mp3';
 import './radioRetrospectiveMotion.css';
 import { decode_html_entities } from '@/utils/string_helpers';
 import { getRadioInsightsBuckets } from '@/utils/radioInsightsDates';
+import {
+  DEFAULT_RETRO_PALETTE,
+  createRetrospectiveAudioController,
+  extractClientCoverPalette,
+  lerpHex,
+} from '@/utils/retrospectiveAudio';
 
 const numbers = new Intl.NumberFormat('pt-BR');
 const CHAPTER_DURATION_MS = 7200;
+const TRACK_CLIP_DURATION_MS = 9000;
 
 export default {
   name: 'RadioRetrospective',
@@ -505,6 +501,11 @@ export default {
     userName: { type: String, default: '' },
     coverForTrack: { type: Function, default: () => '' },
     canPlayTrack: { type: Function, default: () => false },
+    trackPalette: { type: Object, default: null },
+    videoAvailable: { type: Boolean, default: false },
+    clipAvailable: { type: Boolean, default: false },
+    fetchVideoBlob: { type: Function, default: null },
+    fetchClipBlob: { type: Function, default: null },
   },
   emits: ['close', 'play-top'],
   data() {
@@ -512,6 +513,9 @@ export default {
       index: 0,
       progress: 0,
       paused: false,
+      muted: false,
+      volume: 0.8,
+      lastNonZeroVolume: 0.8,
       reducedMotion: false,
       direction: 'forward',
       rafId: null,
@@ -522,6 +526,13 @@ export default {
       touchStartX: null,
       avatarError: false,
       posterTilt: { rx: 0, ry: 0 },
+      beatPulse: 0,
+      wavePhase: 0,
+      colorBlend: 0,
+      resolvedTrackPalette: null,
+      cachedVideoBlob: null,
+      clipBlobUrl: null,
+      audioController: null,
     };
   },
   computed: {
@@ -609,10 +620,55 @@ export default {
         transform: `perspective(900px) rotateX(${this.posterTilt.rx}deg) rotateY(${this.posterTilt.ry}deg)`,
       };
     },
+    activeTrackPalette() {
+      return this.trackPalette || this.resolvedTrackPalette || null;
+    },
+    isTrackThemed() {
+      return this.chapter?.id === 'track' && Boolean(this.activeTrackPalette);
+    },
+    currentChapterDurationMs() {
+      return this.chapter?.id === 'track' && this.clipAvailable
+        ? TRACK_CLIP_DURATION_MS
+        : CHAPTER_DURATION_MS;
+    },
+    effectiveVolumePercent() {
+      return this.muted ? 0 : Math.round(this.volume * 100);
+    },
+    volumeIcon() {
+      const pct = this.effectiveVolumePercent;
+      if (pct <= 0) return 'volume-xmark';
+      if (pct <= 50) return 'volume-low';
+      return 'volume-high';
+    },
+    retrospectiveThemeStyle() {
+      const style = {
+        '--beat-pulse': this.reducedMotion ? '0' : this.beatPulse.toFixed(3),
+      };
+      if (this.activeTrackPalette) {
+        const p = this.activeTrackPalette;
+        style['--track-bg-deep'] = p.bgDeep;
+        style['--track-bg-mid'] = p.bgMid;
+        style['--track-light-key'] = p.primary;
+        style['--track-light-fill'] = p.secondary;
+        style['--track-light-accent'] = p.accent;
+      }
+      return style;
+    },
   },
   watch: {
     userAvatar() {
       this.avatarError = false;
+    },
+    'chapter.id'(nextId, prevId) {
+      if (!this.audioController) return;
+      if (nextId === 'track' && prevId !== 'track') {
+        void this.audioController.enterTrackChapter(this.currentChapterDurationMs);
+      } else if (prevId === 'track' && nextId !== 'track') {
+        this.audioController.leaveTrackChapter();
+      }
+    },
+    paused(nextPaused) {
+      this.audioController?.setPaused(nextPaused);
     },
   },
   mounted() {
@@ -622,10 +678,45 @@ export default {
     this.motionQuery.addEventListener('change', this.onMotionChange);
     this.$refs.closeButton?.focus();
     this.startLoop();
+
+    this.audioController = createRetrospectiveAudioController({
+      themeUrl: retrospectiveThemeUrl,
+      initialVolume: this.volume,
+    });
+    if (!this.paused) {
+      void this.audioController.start();
+      if (this.chapter?.id === 'track') {
+        void this.audioController.enterTrackChapter(this.currentChapterDurationMs);
+      }
+    }
+
+    if (!this.trackPalette && this.topTrack) {
+      const coverSrc = this.coverForTrack(this.topTrack);
+      if (coverSrc) {
+        void extractClientCoverPalette(coverSrc).then((palette) => {
+          if (palette && this.audioController) this.resolvedTrackPalette = palette;
+        });
+      }
+    }
+
+    if (this.clipAvailable && this.fetchClipBlob) {
+      void this.fetchClipBlob()
+        .then((clipBlob) => {
+          if (!clipBlob || !this.audioController) return;
+          this.clipBlobUrl = URL.createObjectURL(clipBlob);
+          this.audioController.setClipBlobUrl(this.clipBlobUrl);
+        })
+        .catch(() => {
+          this.clipBlobUrl = null;
+        });
+    }
   },
   beforeUnmount() {
     this.motionQuery?.removeEventListener('change', this.onMotionChange);
     if (this.rafId) window.cancelAnimationFrame(this.rafId);
+    this.audioController?.destroy();
+    this.audioController = null;
+    if (this.clipBlobUrl) URL.revokeObjectURL(this.clipBlobUrl);
   },
   methods: {
     startLoop() {
@@ -633,14 +724,99 @@ export default {
         const dt = this.lastFrameTime === null ? 0 : Math.min(64, timestamp - this.lastFrameTime);
         this.lastFrameTime = timestamp;
         if (!this.paused && !document.hidden && this.index < this.chapters.length - 1) {
-          this.progress += (dt / CHAPTER_DURATION_MS) * 100;
+          this.progress += (dt / this.currentChapterDurationMs) * 100;
           if (this.progress >= 100) {
             this.goTo(this.index + 1);
           }
         }
+        const rawBeat = this.audioController ? this.audioController.sampleBeatEnergy(timestamp) : 0.2;
+        this.beatPulse = this.reducedMotion ? 0 : rawBeat;
+        const targetBlend = this.isTrackThemed ? 1 : 0;
+        this.colorBlend += (targetBlend - this.colorBlend) * Math.min(1, dt * 0.0045 + 0.05);
+        this.wavePhase += (dt / 1000) * (this.reducedMotion ? 0.35 : (1.1 + this.beatPulse * 1.45));
+        this.drawOrganicWaves();
         this.rafId = window.requestAnimationFrame(step);
       };
       this.rafId = window.requestAnimationFrame(step);
+    },
+    drawOrganicWaves() {
+      const canvas = this.$refs.waveCanvas;
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const targetW = Math.round(rect.width * dpr);
+      const targetH = Math.round(rect.height * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      ctx.clearRect(0, 0, targetW, targetH);
+      const palette = this.activeTrackPalette || DEFAULT_RETRO_PALETTE;
+      const mix = this.colorBlend;
+      const beat = this.beatPulse;
+      const c1 = lerpHex(DEFAULT_RETRO_PALETTE.primary, palette.primary, mix, 0.85);
+      const c2 = lerpHex(DEFAULT_RETRO_PALETTE.secondary, palette.secondary, mix, 0.88);
+      const c3 = lerpHex(DEFAULT_RETRO_PALETTE.accent, palette.accent, mix, 0.82);
+
+      const waves = [
+        { yFrac: 0.70, amp: (20 + beat * 34) * dpr, freq: 1.85, speed: 1.0, width: 2.2 * dpr, alpha: 0.44 + beat * 0.24 },
+        { yFrac: 0.76, amp: (16 + beat * 28) * dpr, freq: 2.35, speed: -0.78, width: 1.6 * dpr, alpha: 0.34 + beat * 0.22 },
+        { yFrac: 0.26, amp: (14 + beat * 24) * dpr, freq: 1.65, speed: 0.62, width: 1.5 * dpr, alpha: 0.28 + beat * 0.18 },
+        { yFrac: 0.83, amp: (12 + beat * 22) * dpr, freq: 2.95, speed: 1.32, width: 1.2 * dpr, alpha: 0.24 + beat * 0.16 },
+      ];
+
+      waves.forEach((wave, idx) => {
+        const grad = ctx.createLinearGradient(0, 0, targetW, 0);
+        grad.addColorStop(0, 'rgba(255,255,255,0)');
+        grad.addColorStop(0.28, idx % 2 === 0 ? c1 : c2);
+        grad.addColorStop(0.68, idx % 2 === 0 ? c2 : c3);
+        grad.addColorStop(1, 'rgba(255,255,255,0)');
+
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, wave.alpha);
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = wave.width;
+        ctx.beginPath();
+        const baseY = targetH * wave.yFrac;
+        const stepX = Math.max(12, Math.round(targetW / 56));
+        for (let x = -stepX; x <= targetW + stepX; x += stepX) {
+          const nx = x / targetW;
+          const y = baseY
+            + Math.sin(nx * Math.PI * wave.freq + this.wavePhase * wave.speed + idx * 1.4) * wave.amp
+            + Math.cos(nx * Math.PI * (wave.freq * 0.6) - this.wavePhase * wave.speed * 0.7) * (wave.amp * 0.42);
+          if (x === -stepX) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      });
+    },
+    toggleMute() {
+      if (this.muted || this.volume <= 0.001) {
+        this.muted = false;
+        this.volume = this.lastNonZeroVolume > 0.05 ? this.lastNonZeroVolume : 0.8;
+        this.audioController?.setVolume(this.volume);
+        this.audioController?.setMuted(false);
+        return;
+      }
+      this.muted = true;
+      this.audioController?.setMuted(true);
+    },
+    onVolumeInput(event) {
+      const pct = Number(event?.target?.value ?? 80);
+      const next = Math.min(1, Math.max(0, pct / 100));
+      this.volume = next;
+      if (next > 0.001) {
+        this.lastNonZeroVolume = next;
+        this.muted = false;
+      } else {
+        this.muted = true;
+      }
+      this.audioController?.setVolume(next);
     },
     formatMinutesLabel(ms) {
       const mins = Math.floor((Number(ms) || 0) / 60000);
@@ -690,11 +866,45 @@ export default {
       if (event.target.tagName === 'BUTTON') return;
       this.togglePause();
     },
+    async getVideoFile() {
+      if (!this.cachedVideoBlob) {
+        this.cachedVideoBlob = await this.fetchVideoBlob();
+      }
+      return new File([this.cachedVideoBlob], `retrospectiva-kadem-${this.year}.mp4`, { type: 'video/mp4' });
+    },
+    triggerBlobDownload(blob, fileName) {
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+    },
     async shareRetrospective() {
       if (this.sharing) return;
       this.sharing = true;
       this.shareMessage = '';
       try {
+        if (this.videoAvailable && this.fetchVideoBlob) {
+          const file = await this.getVideoFile();
+          let shared = false;
+          if (navigator.share && navigator.canShare?.({ files: [file] })) {
+            try {
+              await navigator.share({ files: [file], title: `Retrospectiva Kadem ${this.year}` });
+              shared = true;
+            } catch (error) {
+              if (error.name === 'AbortError') return;
+            }
+          }
+          if (!shared) {
+            this.triggerBlobDownload(file, file.name);
+            this.shareMessage = 'Vídeo MP4 preparado para download. Depois, escolha-o no aplicativo desejado.';
+          }
+          return;
+        }
+
         const logo = new Image();
         logo.src = kademLogo;
         await logo.decode();
@@ -868,7 +1078,8 @@ export default {
   isolation: isolate;
   flex: 1 1 auto;
   width: 100%;
-  min-height: min(680px, 88dvh);
+  height: 100%;
+  min-height: 0;
   max-height: 100%;
   display: flex;
   flex-direction: column;
@@ -886,7 +1097,7 @@ export default {
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 20px 34px;
+  padding: clamp(12px, 2vh, 18px) clamp(18px, 3vw, 34px);
 }
 
 .brand-lockup {
@@ -922,7 +1133,56 @@ export default {
 }
 
 .close-btn {
+  margin-left: 0;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin-left: auto;
+  flex-shrink: 0;
+}
+
+.volume-control {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.volume-slider-pop {
+  display: flex;
+  align-items: center;
+  width: 0;
+  opacity: 0;
+  overflow: hidden;
+  padding: 0;
+  border-radius: 999px;
+  background: rgba(16, 14, 38, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  backdrop-filter: blur(10px);
+  pointer-events: none;
+  transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, padding 220ms ease;
+}
+
+.volume-control:hover .volume-slider-pop,
+.volume-control:focus-within .volume-slider-pop {
+  width: 112px;
+  opacity: 1;
+  padding: 0 12px;
+  height: 36px;
+  pointer-events: auto;
+}
+
+.volume-range-input {
+  width: 100%;
+  accent-color: #67e8f9;
+  cursor: pointer;
+}
+
+.variety-word {
+  margin-left: 0.24em;
 }
 
 .icon-button {
@@ -1004,10 +1264,8 @@ export default {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  -webkit-overflow-scrolling: touch;
-  padding: 20px clamp(24px, 6vw, 74px);
+  overflow: hidden;
+  padding: clamp(10px, 2.2vh, 22px) clamp(20px, 5vw, 68px);
   cursor: pointer;
 }
 
@@ -1183,41 +1441,6 @@ export default {
   object-fit: cover;
   display: block;
   background: #141328;
-}
-
-.portrait-caption {
-  position: absolute;
-  left: 14px;
-  right: 14px;
-  bottom: 14px;
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 14px;
-  border-radius: 16px;
-  background: rgba(10, 9, 24, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  backdrop-filter: blur(12px);
-}
-
-.portrait-caption strong {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.95rem;
-  font-weight: 800;
-  color: #ffffff;
-}
-
-.portrait-caption span {
-  flex-shrink: 0;
-  white-space: nowrap;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: #a5f3fc;
 }
 
 /* ---- 2. Tempo: Card Quadrado com Dial SVG ---- */
@@ -1807,6 +2030,33 @@ export default {
   background: rgba(255, 255, 255, 0.14);
 }
 
+@media (max-height: 760px) {
+  .hero-display {
+    margin: 10px 0 8px;
+    font-size: clamp(2rem, 4.2vw, 3.3rem);
+  }
+
+  .recap-chart-card {
+    padding: 20px 18px 14px;
+  }
+
+  .recap-month-bars {
+    height: 110px;
+  }
+
+  .hero-portrait-card,
+  .time-dial-card,
+  .track-artwork-card {
+    width: clamp(180px, 22vw, 250px);
+  }
+
+  .poster-preview {
+    width: clamp(235px, 25vw, 290px);
+    padding: 18px;
+    gap: 12px;
+  }
+}
+
 @media (max-width: 820px) {
   .split-scene,
   .split-scene.split-reverse {
@@ -1871,7 +2121,7 @@ export default {
   }
 
   .hero-portrait-card {
-    width: clamp(156px, 42vw, 200px);
+    width: clamp(140px, 34vw, 176px);
     order: -1;
   }
 
@@ -2092,12 +2342,31 @@ export default {
   }
 
   .recap-chart-card {
-    padding: 26px 10px 12px;
+    padding: 20px 10px 10px;
   }
 
   .recap-month-bars {
     gap: 3px;
-    height: 112px;
+    height: 88px;
+  }
+
+  .poster-preview {
+    padding: 12px 14px;
+    gap: 8px;
+  }
+
+  .poster-stat-big strong {
+    font-size: 1.65rem;
+  }
+
+  .hero-display {
+    margin: 8px 0 6px;
+    font-size: clamp(1.65rem, 6.4vw, 2.4rem);
+  }
+
+  .split-scene,
+  .split-scene.split-reverse {
+    gap: 12px;
   }
 
   .pause-button {

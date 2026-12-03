@@ -7,6 +7,7 @@ import { radioInsightsRepository as repository } from '../services/localData/rad
 import { getRadioRetrospectivePeriod } from '../utils/radioInsightsDates';
 
 let nextRequestId = 0;
+let activeRetrospectivePoll = null;
 
 function adjustGenreTotals(genresList, tracks, youtubeId, prevGenre, nextGenre) {
   const trackRow = tracks.find(item => item.youtube_id === youtubeId);
@@ -72,7 +73,19 @@ function applyPendingGenres(statistics, genreMap) {
 }
 
 export const useRadioInsightsStore = defineStore('radioInsights', {
-  state: () => ({ reactions: {}, genres: {}, statistics: null, loading: false, error: '', owner_id: null, request_id: 0 }),
+  state: () => ({
+    reactions: {},
+    genres: {},
+    statistics: null,
+    loading: false,
+    error: '',
+    owner_id: null,
+    request_id: 0,
+    retrospective: null,
+    retrospectiveLoading: false,
+    retrospectiveGenerating: false,
+    retrospectiveError: '',
+  }),
   getters: {
     reactionFor: (state) => (track) => state.owner_id === useAuthStore().user?.id ? state.reactions[track?.youtube_id]?.reaction || 0 : 0,
   },
@@ -216,6 +229,96 @@ export const useRadioInsightsStore = defineStore('radioInsights', {
         console.warn('[Radio Flow] Retrospectiva:', error);
         return { statistics, error: 'Não foi possível atualizar a retrospectiva.' };
       }
+    },
+    async fetchRetrospectiveStatus(year = new Date().getFullYear()) {
+      const user_id = useAuthStore().user?.id;
+      if (!user_id) return null;
+      if (this.owner_id !== user_id) this.$reset();
+      this.owner_id = user_id;
+      this.retrospectiveLoading = true;
+      this.retrospectiveError = '';
+      try {
+        const { data } = await api.get('/radio/insights/retrospective', { params: { year } });
+        if (useAuthStore().user?.id !== user_id) return null;
+        this.retrospective = data;
+        if (data?.status === 'generating') {
+          void this.pollRetrospectiveStatus(year);
+        }
+        return data;
+      } catch (error) {
+        if (useAuthStore().user?.id === user_id) {
+          this.retrospectiveError = error?.response?.data?.message || 'Não foi possível consultar a retrospectiva.';
+        }
+        return null;
+      } finally {
+        if (useAuthStore().user?.id === user_id) this.retrospectiveLoading = false;
+      }
+    },
+    async pollRetrospectiveStatus(year = new Date().getFullYear()) {
+      if (activeRetrospectivePoll) return activeRetrospectivePoll;
+      const user_id = useAuthStore().user?.id;
+      if (!user_id) return null;
+
+      this.retrospectiveGenerating = true;
+      activeRetrospectivePoll = (async () => {
+        try {
+          for (let attempt = 0; attempt < 180; attempt += 1) {
+            await new Promise(resolve => window.setTimeout(resolve, 1000));
+            if (useAuthStore().user?.id !== user_id) return null;
+            const polled = await api.get('/radio/insights/retrospective', { params: { year } });
+            if (useAuthStore().user?.id !== user_id) return null;
+            this.retrospective = polled.data;
+            if (polled.data?.status === 'ready' || polled.data?.status === 'failed') {
+              return polled.data;
+            }
+          }
+          this.retrospectiveError = 'A geração está demorando mais que o normal. Tente novamente em instantes.';
+          return this.retrospective;
+        } finally {
+          activeRetrospectivePoll = null;
+          if (useAuthStore().user?.id === user_id) this.retrospectiveGenerating = false;
+        }
+      })();
+
+      return activeRetrospectivePoll;
+    },
+    async generateRetrospective(year = new Date().getFullYear()) {
+      const user_id = useAuthStore().user?.id;
+      if (!user_id) return null;
+      if (this.owner_id !== user_id) this.$reset();
+      this.owner_id = user_id;
+      this.retrospectiveGenerating = true;
+      this.retrospectiveError = '';
+      try {
+        const { data } = await api.post('/radio/insights/retrospective/generate', { year });
+        if (useAuthStore().user?.id !== user_id) return null;
+        this.retrospective = data;
+        if (data?.status === 'ready' || data?.status === 'failed') {
+          this.retrospectiveGenerating = false;
+          return data;
+        }
+        return await this.pollRetrospectiveStatus(year);
+      } catch (error) {
+        if (useAuthStore().user?.id === user_id) {
+          this.retrospectiveError = error?.response?.data?.message || 'Não foi possível criar sua retrospectiva.';
+          this.retrospectiveGenerating = false;
+        }
+        return null;
+      }
+    },
+    async fetchRetrospectiveVideoBlob(year = new Date().getFullYear()) {
+      const { data } = await api.get('/radio/insights/retrospective/video', {
+        params: { year },
+        responseType: 'blob',
+      });
+      return data;
+    },
+    async fetchRetrospectiveClipBlob(year = new Date().getFullYear()) {
+      const { data } = await api.get('/radio/insights/retrospective/clip', {
+        params: { year },
+        responseType: 'blob',
+      });
+      return data;
     },
   },
 });

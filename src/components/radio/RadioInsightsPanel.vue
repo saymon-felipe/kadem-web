@@ -29,7 +29,7 @@
             </span>
             <h3 id="retrospective-heading">Retrospectiva Kadem {{ currentYear }}</h3>
             <p class="season-subtitle">
-              Reviva suas faixas mais tocadas, gêneros favoritos e picos de escuta em uma apresentação animada.
+              {{ retrospectiveBannerSubtitle }}
             </p>
           </div>
           <div class="season-actions">
@@ -37,15 +37,35 @@
               ref="retrospectiveButton"
               type="button"
               class="season-button"
-              :disabled="loadingRetrospective"
+              :disabled="loadingRetrospective || isRetroGenerating"
               @click="openRetrospective"
             >
-              <font-awesome-icon :icon="loadingRetrospective ? 'spinner' : 'play'" :spin="loadingRetrospective" />
-              <span>{{ loadingRetrospective ? 'Preparando…' : 'Ver minha retrospectiva' }}</span>
-              <font-awesome-icon v-if="!loadingRetrospective" icon="arrow-right" class="cta-arrow" />
+              <font-awesome-icon
+                :icon="(loadingRetrospective || isRetroGenerating) ? 'spinner' : (retrospectiveStatus === 'ready' ? 'play' : 'wand-magic-sparkles')"
+                :spin="loadingRetrospective || isRetroGenerating"
+              />
+              <span>{{ retrospectiveButtonLabel }}</span>
+              <font-awesome-icon v-if="!loadingRetrospective && !isRetroGenerating" icon="arrow-right" class="cta-arrow" />
             </button>
           </div>
-          <p v-if="retrospectiveMessage" class="season-message" role="status">{{ retrospectiveMessage }}</p>
+          <div v-if="isRetroGenerating" class="season-progress" aria-live="polite">
+            <div class="season-progress-head">
+              <span class="season-progress-stage">{{ retrospectiveProgressStage }}</span>
+              <strong class="season-progress-pct">{{ retrospectiveProgressPercent }}%</strong>
+            </div>
+            <div
+              class="season-progress-track"
+              role="progressbar"
+              :aria-valuenow="retrospectiveProgressPercent"
+              aria-valuemin="0"
+              aria-valuemax="100"
+            >
+              <span class="season-progress-fill" :style="{ width: `${retrospectiveProgressPercent}%` }"></span>
+            </div>
+          </div>
+          <p v-if="retrospectiveMessage || store.retrospectiveError" class="season-message" role="status">
+            {{ retrospectiveMessage || store.retrospectiveError }}
+          </p>
         </div>
       </section>
 
@@ -624,6 +644,11 @@
         :user-name="auth.user?.name || ''"
         :cover-for-track="getThumbnail"
         :can-play-track="canPlay"
+        :track-palette="retrospectiveMeta?.track_palette || null"
+        :video-available="Boolean(retrospectiveMeta?.video_available)"
+        :clip-available="Boolean(retrospectiveMeta?.clip_available)"
+        :fetch-video-blob="fetchRetrospectiveVideo"
+        :fetch-clip-blob="fetchRetrospectiveClip"
         @close="closeRetrospective"
         @play-top="playTop"
       />
@@ -822,6 +847,47 @@ const retrospectiveButton = ref(null);
 const cachedRetrospective = ref('');
 const loadingRetrospective = ref(false);
 const retrospectiveMessage = ref('');
+const initiatedGenerationHere = ref(false);
+
+const retrospectiveMeta = computed(() => (
+  owned.value && store.retrospective?.year === currentYear.value ? store.retrospective : null
+));
+const retrospectiveStatus = computed(() => retrospectiveMeta.value?.status || 'not_generated');
+const isRetroGenerating = computed(() => (
+  store.retrospectiveGenerating || retrospectiveStatus.value === 'generating'
+));
+const retrospectiveProgressPercent = computed(() => {
+  const raw = Number(retrospectiveMeta.value?.progress_percent);
+  if (Number.isFinite(raw) && raw > 0) return Math.min(100, Math.max(0, Math.round(raw)));
+  return isRetroGenerating.value ? 5 : 0;
+});
+const retrospectiveProgressStage = computed(() => (
+  retrospectiveMeta.value?.progress_stage || 'Preparando sua retrospectiva…'
+));
+const retrospectiveBannerSubtitle = computed(() => {
+  if (isRetroGenerating.value) {
+    return `${retrospectiveProgressStage.value} (${retrospectiveProgressPercent.value}%)`;
+  }
+  if (retrospectiveStatus.value === 'ready') {
+    return `Sua retrospectiva ${currentYear.value} já está salva e pronta para assistir ou compartilhar em vídeo.`;
+  }
+  if (retrospectiveStatus.value === 'failed') {
+    return retrospectiveMeta.value?.error_message || 'Houve um problema ao gerar sua retrospectiva. Tente novamente.';
+  }
+  return 'Sua retrospectiva está pronta para ser criada com trilha sonora, trecho da sua música nº 1 e vídeo para compartilhar.';
+});
+const retrospectiveButtonLabel = computed(() => {
+  if (isRetroGenerating.value) {
+    return `Gerando… ${retrospectiveProgressPercent.value}%`;
+  }
+  if (loadingRetrospective.value) return 'Preparando…';
+  if (retrospectiveStatus.value === 'ready') return 'Ver minha retrospectiva';
+  if (retrospectiveStatus.value === 'failed') return 'Tentar criar novamente';
+  return 'Criar minha retrospectiva';
+});
+
+const fetchRetrospectiveVideo = () => store.fetchRetrospectiveVideoBlob(currentYear.value);
+const fetchRetrospectiveClip = () => store.fetchRetrospectiveClipBlob(currentYear.value);
 const playbackError = ref('');
 const refreshError = ref('');
 const localUploads = ref({});
@@ -938,7 +1004,7 @@ async function refresh() {
 }
 
 async function openRetrospective() {
-  if (!isDecember.value || loadingRetrospective.value) return;
+  if (!isDecember.value || loadingRetrospective.value || isRetroGenerating.value) return;
   retrospectiveMessage.value = '';
   const request = ++recapRequest;
   const userId = auth.user?.id;
@@ -947,21 +1013,57 @@ async function openRetrospective() {
   try {
     await player.flush_listening();
     if (request !== recapRequest || userId !== auth.user?.id) return;
-    const result = await store.loadRetrospective(recapYear);
+
+    let meta = retrospectiveMeta.value;
+    if (!meta || meta.year !== recapYear) {
+      meta = await store.fetchRetrospectiveStatus(recapYear);
+    }
     if (request !== recapRequest || userId !== auth.user?.id || !isDecember.value) return;
-    if (!result.statistics) {
-      retrospectiveMessage.value = result.error || 'Ainda não há um resumo salvo para esta retrospectiva.';
+
+    if (meta?.status === 'ready' && meta.snapshot) {
+      if (player.is_playing) await player.toggle_play();
+      cachedRetrospective.value = meta.generated_at ? formatUpdated(meta.generated_at) : '';
+      retrospective.value = meta.snapshot;
       return;
     }
-    if (!result.statistics.totals?.active_days) {
-      retrospectiveMessage.value = 'Ainda não há escutas registradas para a retrospectiva deste ano.';
+
+    if (!connected.value) {
+      const result = await store.loadRetrospective(recapYear);
+      if (request !== recapRequest || userId !== auth.user?.id || !isDecember.value) return;
+      if (!result.statistics?.totals?.active_days) {
+        retrospectiveMessage.value = result.error || 'Ainda não há um resumo salvo para esta retrospectiva.';
+        return;
+      }
+      if (player.is_playing) await player.toggle_play();
+      cachedRetrospective.value = result.statistics.fetched_at ? formatUpdated(result.statistics.fetched_at) : '';
+      retrospective.value = result.statistics;
       return;
     }
-    cachedRetrospective.value = (result.error || !connected.value) && result.statistics.fetched_at
-      ? formatUpdated(result.statistics.fetched_at)
-      : '';
-    retrospective.value = result.statistics;
+
+    initiatedGenerationHere.value = true;
+    const generated = await store.generateRetrospective(recapYear);
+    if (request !== recapRequest || userId !== auth.user?.id || !isDecember.value) return;
+
+    if (generated?.status === 'ready' && generated.snapshot && !retrospective.value) {
+      initiatedGenerationHere.value = false;
+      if (player.is_playing) await player.toggle_play();
+      cachedRetrospective.value = generated.generated_at ? formatUpdated(generated.generated_at) : '';
+      retrospective.value = generated.snapshot;
+      return;
+    }
+
+    if (generated?.status === 'failed') {
+      initiatedGenerationHere.value = false;
+      retrospectiveMessage.value = generated.error_message || 'Não foi possível gerar sua retrospectiva agora.';
+      return;
+    }
+
+    if (!generated) {
+      initiatedGenerationHere.value = false;
+      retrospectiveMessage.value = store.retrospectiveError || 'Não foi possível carregar sua retrospectiva agora.';
+    }
   } catch (error) {
+    initiatedGenerationHere.value = false;
     if (request === recapRequest) retrospectiveMessage.value = 'Não foi possível carregar sua retrospectiva agora.';
     console.warn('[Radio Flow] Retrospectiva:', error);
   } finally {
@@ -1067,21 +1169,48 @@ watch([queryKey, () => auth.user?.id], ([, userId], [, previousUser]) => {
   }
   hoveredBucketIndex.value = null;
   void refresh();
+  if (isDecember.value && connected.value) {
+    void store.fetchRetrospectiveStatus(currentYear.value);
+  }
 });
 watch(connected, (online) => {
-  if (online && !wasConnected) void refresh();
+  if (online && !wasConnected) {
+    void refresh();
+    if (isDecember.value) void store.fetchRetrospectiveStatus(currentYear.value);
+  }
   wasConnected = online;
 });
 watch(currentYear, (next, previous) => {
   if (year.value === previous) year.value = next;
 });
+watch(retrospectiveStatus, async (nextStatus, prevStatus) => {
+  if (
+    prevStatus === 'generating'
+    && nextStatus === 'ready'
+    && initiatedGenerationHere.value
+    && !retrospective.value
+    && isDecember.value
+    && retrospectiveMeta.value?.snapshot
+  ) {
+    initiatedGenerationHere.value = false;
+    if (player.is_playing) await player.toggle_play();
+    cachedRetrospective.value = retrospectiveMeta.value.generated_at
+      ? formatUpdated(retrospectiveMeta.value.generated_at)
+      : '';
+    retrospective.value = retrospectiveMeta.value.snapshot;
+  }
+});
 onMounted(() => {
   wasConnected = connected.value;
   clock = window.setInterval(() => { now.value = new Date(); }, 30_000);
   void refresh();
+  if (isDecember.value && connected.value) {
+    void store.fetchRetrospectiveStatus(currentYear.value);
+  }
 });
 onUnmounted(() => {
   window.clearInterval(clock);
+  initiatedGenerationHere.value = false;
   refreshRequest++;
   recapRequest++;
 });
@@ -1358,6 +1487,52 @@ onUnmounted(() => {
 
 .season-button:hover .cta-arrow {
   transform: translateX(4px);
+}
+
+.season-progress {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(10, 8, 28, 0.38);
+  border: 1px solid rgba(196, 181, 253, 0.24);
+}
+
+.season-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.84rem;
+}
+
+.season-progress-stage {
+  color: rgba(235, 232, 255, 0.9);
+  font-weight: 600;
+}
+
+.season-progress-pct {
+  color: #a5f3fc;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.season-progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.season-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #8b5cf6 0%, #38bdf8 55%, #f0abfc 100%);
+  transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .season-message {

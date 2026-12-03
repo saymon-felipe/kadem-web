@@ -54,6 +54,7 @@
                 @open-playlist="handle_select_playlist"
                 @open-add-podcast="show_add_podcast_modal = true"
                 @add-track-to-playlist="open_playlist_selector"
+                @open-insights="push_route({ type: 'insights' })"
               />
 
               <SearchResultsView

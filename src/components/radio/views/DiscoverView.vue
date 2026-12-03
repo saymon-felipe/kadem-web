@@ -34,6 +34,27 @@
       </div>
     </header>
 
+    <section v-if="showRetroBanner" class="discover-retro-banner" aria-label="Retrospectiva Kadem">
+      <div class="discover-retro-copy">
+        <span class="discover-retro-badge">
+          <font-awesome-icon icon="wand-magic-sparkles" />
+          <span>Dezembro · Retrospectiva {{ currentYear }}</span>
+        </span>
+        <strong>{{ retroBannerTitle }}</strong>
+        <span>{{ retroBannerSubtitle }}</span>
+        <div v-if="retroStatus === 'generating'" class="discover-retro-progress" aria-live="polite">
+          <div class="discover-retro-progress-track">
+            <span class="discover-retro-progress-fill" :style="{ width: `${retroProgressPercent}%` }"></span>
+          </div>
+          <strong>{{ retroProgressPercent }}%</strong>
+        </div>
+      </div>
+      <button type="button" class="action-pill primary" @click="$emit('open-insights')">
+        <font-awesome-icon :icon="retroStatus === 'ready' ? 'play' : 'wand-magic-sparkles'" />
+        <span>{{ retroStatus === 'ready' ? 'Ver retrospectiva' : 'Abrir retrospectiva' }}</span>
+      </button>
+    </section>
+
     <KademSkeletonGroup
       v-if="discovery.home_loading && !discovery.home"
       class="discover-skeleton"
@@ -875,6 +896,8 @@ import { usePodcastsStore } from "@/stores/podcasts";
 import { usePlayerStore } from "@/stores/player";
 import { useRadioStore } from "@/stores/radio";
 import { useAppStore } from "@/stores/app";
+import { useRadioInsightsStore } from "@/stores/radioInsights";
+import { useUtilsStore } from "@/stores/utils";
 import { radioRepository } from "@/services/localData";
 import { radioFlowApi } from "@/services/radioFlowApi";
 import {
@@ -903,6 +926,7 @@ const emit = defineEmits([
   "open-playlist",
   "open-add-podcast",
   "add-track-to-playlist",
+  "open-insights",
 ]);
 
 const discovery = useDiscoveryStore();
@@ -910,6 +934,36 @@ const podcasts = usePodcastsStore();
 const player = usePlayerStore();
 const radio = useRadioStore();
 const app = useAppStore();
+const insightsStore = useRadioInsightsStore();
+const utils = useUtilsStore();
+
+const nowDate = new Date();
+const isDecember = nowDate.getMonth() === 11;
+const currentYear = nowDate.getFullYear();
+const retroMeta = computed(() => (
+  insightsStore.retrospective?.year === currentYear ? insightsStore.retrospective : null
+));
+const retroStatus = computed(() => retroMeta.value?.status || "not_generated");
+const retroProgressPercent = computed(() => {
+  const raw = Number(retroMeta.value?.progress_percent);
+  if (Number.isFinite(raw) && raw > 0) return Math.min(100, Math.max(0, Math.round(raw)));
+  return retroStatus.value === "generating" ? 5 : 0;
+});
+const showRetroBanner = computed(() => (
+  isDecember && (retroStatus.value !== "not_generated" || retroMeta.value?.eligible !== false)
+));
+const retroBannerTitle = computed(() => {
+  if (retroStatus.value === "ready") return `Sua Retrospectiva ${currentYear} está pronta`;
+  if (retroStatus.value === "generating") return `Preparando sua Retrospectiva ${currentYear}…`;
+  return `Sua Retrospectiva ${currentYear} está pronta para ser criada`;
+});
+const retroBannerSubtitle = computed(() => {
+  if (retroStatus.value === "ready") return "Assista com trilha sonora e compartilhe seu vídeo MP4.";
+  if (retroStatus.value === "generating") {
+    return retroMeta.value?.progress_stage || "Estamos montando seus slides e o trecho da sua música nº 1.";
+  }
+  return "Gere uma vez o vídeo com suas músicas mais ouvidas do ano.";
+});
 
 const exploreTab = ref("podcasts");
 const exploreTabs = [
@@ -927,6 +981,9 @@ const failedAvatars = ref({});
 onMounted(() => {
   if (!discovery.home && !discovery.home_loading) {
     void discovery.loadHome().catch(() => {});
+  }
+  if (isDecember && utils.connection.connected && !insightsStore.retrospective) {
+    void insightsStore.fetchRetrospectiveStatus(currentYear);
   }
 });
 
@@ -1401,6 +1458,77 @@ async function toggleFollowCreator(creator) {
   margin: 0;
   font-size: 0.92rem;
   color: var(--text-muted);
+}
+
+.discover-retro-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 20px;
+  border-radius: 20px;
+  background: linear-gradient(135deg, rgba(124, 58, 237, 0.2), rgba(53, 90, 253, 0.16));
+  border: 1px solid rgba(167, 139, 250, 0.3);
+}
+
+.discover-retro-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.discover-retro-copy strong {
+  font-size: 1rem;
+  color: var(--text-primary);
+}
+
+.discover-retro-copy > span:last-child {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.discover-retro-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #c4b5fd;
+}
+
+.discover-retro-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.discover-retro-progress-track {
+  flex: 1 1 auto;
+  min-width: 160px;
+  max-width: 320px;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.discover-retro-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #8b5cf6 0%, #38bdf8 60%, #f0abfc 100%);
+  transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.discover-retro-progress strong {
+  font-size: 0.8rem;
+  color: #a5f3fc;
+  font-variant-numeric: tabular-nums;
 }
 
 .discover-header-actions {
