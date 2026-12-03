@@ -310,15 +310,16 @@ export const useRadioInsightsStore = defineStore('radioInsights', {
       }
     },
     async fetchRetrospectiveVideoBlob(year = new Date().getFullYear()) {
+      // `t` evita que o navegador devolva um MP4 antigo do cache depois de regerar a retrospectiva
       const { data } = await api.get('/radio/insights/retrospective/video', {
-        params: { year },
+        params: { year, t: Date.now() },
         responseType: 'blob',
       });
       return data;
     },
     async fetchRetrospectiveClipBlob(year = new Date().getFullYear()) {
       const { data } = await api.get('/radio/insights/retrospective/clip', {
-        params: { year },
+        params: { year, t: Date.now() },
         responseType: 'blob',
       });
       return data;
