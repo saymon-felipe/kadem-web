@@ -135,14 +135,14 @@ test("o consentimento vale por escopo; chaves antigas continuam valendo só para
 
 async function startServer() {
   return createServer({
-    configFile: false, root: process.cwd(), plugins: [vue()],
+    configFile: false, root: process.cwd(), cacheDir: path.resolve(".vite-test-cache"), plugins: [vue()],
     resolve: { alias: { "@": path.resolve("src") } },
     server: { middlewareMode: true, hmr: false }, appType: "custom",
     optimizeDeps: { noDiscovery: true, include: [] },
   });
 }
 
-async function setup(server, { userId = "bridge-test", finance = {}, physical = {}, stubSync = true } = {}) {
+async function setup(server, { userId = "bridge-test", finance = {}, physical = {}, stubSync = true, pairVoice, online = () => true } = {}) {
   const { createGenosBridge } = await server.ssrLoadModule("/src/services/genosBridge/index.js");
   const { useAuthStore } = await server.ssrLoadModule("/src/stores/auth.js");
   const { useAgendaStore } = await server.ssrLoadModule("/src/stores/agenda.js");
@@ -157,12 +157,31 @@ async function setup(server, { userId = "bridge-test", finance = {}, physical = 
   if (userId) useAuthStore().user = { id: userId };
   const bridge = createGenosBridge({
     stores: { agenda: useAgendaStore, health: useHealthStore, auth: useAuthStore },
-    finance, physical, sync: syncService, online: () => true, now: () => NOW,
+    finance, physical, sync: syncService, pairVoice, online, now: () => NOW,
   });
   return { bridge, db, syncService, syncCalls, agenda: useAgendaStore(), health: useHealthStore() };
 }
 
 const call = (bridge, op, args = {}, confirmed = false) => bridge.execute({ op, args, confirmed });
+
+test("pareamento de voz exige sessão, conexão e serviço disponível", async () => {
+  const server = await startServer();
+  try {
+    let calls = 0;
+    const pairVoice = async () => { calls += 1; return { pairing_code: "one-time", api_url: "https://kadem.example/api" }; };
+    const offline = await setup(server, { pairVoice, online: () => false });
+    assert.equal((await call(offline.bridge, "voice.pair")).code, "unavailable");
+    assert.equal(calls, 0);
+    const loggedOut = await setup(server, { userId: null, pairVoice });
+    assert.equal((await call(loggedOut.bridge, "voice.pair")).code, "unavailable");
+    assert.equal(calls, 0);
+    const connected = await setup(server, { pairVoice });
+    assert.equal((await call(connected.bridge, "voice.pair")).data.pairing_code, "one-time");
+    assert.equal(calls, 1);
+  } finally {
+    await server.close();
+  }
+});
 
 test("a agenda cria, lista, procura, remarca e apaga compromissos, sempre com confirmação nas escritas", async () => {
   const server = await startServer();
@@ -357,11 +376,16 @@ test("as escritas respondem sem esperar a rede e a sincronização roda uma vez 
       call(bridge, "agenda.create", { title: "A", start: "2026-11-10T08:00" }, true),
       call(bridge, "agenda.create", { title: "B", start: "2026-11-10T09:00" }, true),
     ]), 3000);
-    assert.equal(syncCalls.count, count + 1, "duas escritas, uma passada");
+    // Com Web Locks, a próxima passada espera a primeira liberar o lock. Sem Web Locks,
+    // a função substituída pelo teste pode ser chamada antes disso.
+    assert.ok(syncCalls.count === count || syncCalls.count === count + 1);
 
     // Fora das escritas da ponte o app sincroniza normalmente, na hora.
     release();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    for (let attempt = 0; attempt < 50 && syncCalls.count < count + 1; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(syncCalls.count, count + 1, "duas escritas, uma passada adicional");
     const normal = syncCalls.count;
     await syncService.processSyncQueue();
     assert.equal(syncCalls.count, normal + 1);

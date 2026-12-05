@@ -6,6 +6,8 @@ import { useAuthStore } from "@/stores/auth";
 import { useHealthStore } from "@/stores/health";
 import { useUtilsStore } from "@/stores/utils";
 import { createGenosBridge } from "./index";
+import { api } from "@/plugins/api";
+import { captureSyncSession, assertSyncSession } from "@/utils/syncState";
 
 /** A ponte do Genos ligada às stores e serviços reais do app (ver services/genosBridge/index.js). */
 export const genosBridge = createGenosBridge({
@@ -13,5 +15,13 @@ export const genosBridge = createGenosBridge({
   finance: financeService,
   physical: physicalWealthService,
   sync: syncService,
+  pairVoice: async () => {
+    const isCurrent = captureSyncSession();
+    const result = await api.post("/integrations/genos-voice/pair", {
+      scopes: ["agenda.read", "agenda.write", "health.read", "health.write", "nexo.read", "radio.read", "radio.write"],
+    });
+    assertSyncSession(isCurrent);
+    return result.data;
+  },
   online: () => useUtilsStore().connection.connected,
 });

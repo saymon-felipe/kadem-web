@@ -69,6 +69,12 @@ export default {
   },
   computed: {
     consent() {
+      if (this.pending?.op === "voice.pair") {
+        return {
+          message: "Conectar o Genos à API do Kadem?",
+          description: "Permite ao Genos consultar e alterar Agenda, Health e Radio Flow e consultar o Nexo por voz, inclusive com a tela apagada.",
+        };
+      }
       // Uma única permissão cobre Radio Flow, Agenda, Health e Nexo: não importa por qual área o Genos chegou primeiro.
       return { message: "Permitir que o Genos use o Kadem?", description: consent_text(GENOS_ALL_SCOPES) };
     },
@@ -162,6 +168,11 @@ export default {
       remember_port(command.port);
       if (!genosRemote.claim_nonce(command.nonce)) return;
 
+      if (command.op === "voice.pair") {
+        this.pending = command;
+        this.confirm_open = true;
+        return;
+      }
       const required = bridge_required_scopes(command.op);
       if (!required.length || has_scopes(command.key, required)) {
         void this.run_bridge(command);
@@ -176,7 +187,7 @@ export default {
       this.pending = null;
       this.confirm_open = false;
       if (!command) return;
-      authorize_scopes(command.key, GENOS_ALL_SCOPES);
+      if (command.op !== "voice.pair") authorize_scopes(command.key, GENOS_ALL_SCOPES);
       if (command.action === "bridge") {
         void this.run_bridge(command);
         return;

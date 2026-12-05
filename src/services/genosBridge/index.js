@@ -17,7 +17,7 @@ import { createNexoOps } from "./nexo";
  *
  * `stores`: { agenda, health, auth } são funções que devolvem as stores (Pinia só existe depois do app montado).
  */
-export function createGenosBridge({ stores, finance, physical, sync, online = () => true, now = () => new Date() }) {
+export function createGenosBridge({ stores, finance, physical, sync, pairVoice, online = () => true, now = () => new Date() }) {
   function handlers() {
     const agenda = createAgendaOps({ agenda: stores.agenda(), health: stores.health(), now });
     const health = createHealthOps({ health: stores.health(), now });
@@ -57,6 +57,10 @@ export function createGenosBridge({ stores, finance, physical, sync, online = ()
         return bridge_fail(BRIDGE_ERRORS.UNAVAILABLE, "Entre na sua conta do Kadem para usar essa função.");
       }
       try {
+        if (op === "voice.pair") {
+          if (!online() || !pairVoice) return bridge_fail(BRIDGE_ERRORS.UNAVAILABLE, "Conecte o Kadem à internet para autorizar o Genos.");
+          return bridge_ok(await pairVoice());
+        }
         const run = handlers()[op];
         // Escritas respondem assim que gravam no aparelho; a sincronização com o servidor segue em segundo plano.
         const data = info.write ? await sync.runDeferred(() => run(args)) : await run(args);

@@ -23,6 +23,7 @@ const MAX_NONCE_LENGTH = 64;
  */
 export const BRIDGE_OPS = Object.freeze({
   ping: { scope: null, write: false },
+  "voice.pair": { scope: null, write: false },
   "agenda.list": { scope: "agenda", write: false },
   "agenda.find": { scope: "agenda", write: false },
   "agenda.create": { scope: "agenda", write: true },
