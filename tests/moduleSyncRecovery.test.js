@@ -267,7 +267,7 @@ test('YouTube que começa a tocar dentro do prazo mantém o estado e não regist
   assert.equal(player.youtube_failure, null);
 }));
 
-test('Erro do iframe do YouTube desfaz o estado de tocando e classifica o motivo', (context) => withModules(async ({ server }) => {
+test('Erro do iframe do YouTube desfaz o estado de tocando e classifica o motivo', (_context) => withModules(async ({ server }) => {
   const { usePlayerStore } = await server.ssrLoadModule('/src/stores/player.js');
   const player = usePlayerStore();
   player.current_music = { youtube_id: 'abc' };
