@@ -11,11 +11,6 @@
         <p>{{ error }}</p>
         <button type="button" class="banner-action" @click="retrySave">Tentar novamente</button>
       </div>
-      <div v-if="hasPendingDrafts && !error" class="banner draft-warning" role="status">
-        <font-awesome-icon icon="triangle-exclamation" class="banner-icon" aria-hidden="true" />
-        <p>Há alterações ainda não salvas neste dispositivo. Abra a nota e tente novamente.</p>
-        <button v-if="selectedId !== null" type="button" class="banner-action" @click="retrySave">Tentar novamente</button>
-      </div>
       <header class="sidebar-header">
         <div class="sidebar-title">
           <h1>Notas</h1>
@@ -45,11 +40,6 @@
         <font-awesome-icon icon="circle-info" class="banner-icon" aria-hidden="true" />
         <p>{{ notice }}</p>
         <button type="button" class="banner-close" aria-label="Dispensar aviso" @click="$emit('dismiss-notice')"><font-awesome-icon icon="xmark" /></button>
-      </div>
-      <div v-if="hasPendingDrafts && !error" class="banner draft-warning editor-notice" role="status">
-        <font-awesome-icon icon="triangle-exclamation" class="banner-icon" aria-hidden="true" />
-        <p>Há alterações ainda não salvas neste dispositivo.</p>
-        <button v-if="selectedId !== null" type="button" class="banner-action" @click="retrySave">Tentar novamente</button>
       </div>
       <div v-if="error" class="banner error" role="alert">
         <font-awesome-icon icon="triangle-exclamation" class="banner-icon" aria-hidden="true" />
@@ -356,7 +346,6 @@ onBeforeUnmount(flushSave)
 }
 .banner p { flex: 1; min-width: 0; margin: 0; }
 .banner-icon { flex: none; margin-top: 2px; color: var(--tone); }
-.draft-warning { --tone: var(--color-warning); }
 .error,
 .sidebar-error { --tone: var(--red); }
 .banner-close {
