@@ -168,6 +168,11 @@ db.version(32).stores({
   radio_statistics_ranges: "[user_id+slot], user_id",
 });
 
+db.version(33).stores({
+  personal_notes: '++local_id, &[user_id+local_key], user_id, pending_sync, deleted_at',
+  personal_notes_sync_state: '&user_id',
+});
+
 function canUseBrowserStorage() {
   return typeof window !== "undefined" && typeof window.sessionStorage !== "undefined";
 }

@@ -10,7 +10,7 @@
  */
 export const GENOS_KEY_STORAGE = "kadem_genos_remote_key";
 export const GENOS_SCOPES_STORAGE = "kadem_genos_remote_scopes";
-export const GENOS_ALL_SCOPES = Object.freeze(["radio", "agenda", "health", "nexo"]);
+export const GENOS_ALL_SCOPES = Object.freeze(["radio", "agenda", "health", "nexo", "notes"]);
 
 const LEGACY_SCOPES = ["radio"];
 
@@ -56,5 +56,6 @@ export function consent_text(scopes) {
   if (scopes.includes("agenda")) parts.push("consultar a Agenda e, com a sua confirmação por voz, criar, editar e apagar compromissos");
   if (scopes.includes("health")) parts.push("consultar o Health e, com a sua confirmação por voz, criar, editar e apagar categorias, agendamentos e insumos e registrar entradas e usos");
   if (scopes.includes("nexo")) parts.push("consultar o Nexo (movimentações, investimentos e patrimônio), somente leitura");
+  if (scopes.includes("notes")) parts.push("consultar suas notas pessoais e criar notas com a sua confirmação por voz");
   return parts.length ? `O Genos, seu app de voz neste celular, poderá ${parts.join("; ")}. A permissão fica só neste aparelho.` : "";
 }

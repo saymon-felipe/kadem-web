@@ -11,7 +11,7 @@
 import { normalize_spoken, score_name } from "./genos_command.js";
 
 export const BRIDGE_PROTOCOL = 1;
-export const BRIDGE_SCOPES = Object.freeze(["agenda", "health", "nexo"]);
+export const BRIDGE_SCOPES = Object.freeze(["agenda", "health", "nexo", "notes"]);
 
 const MIN_KEY_LENGTH = 16;
 const MAX_REQUEST_CHARS = 8000;
@@ -36,6 +36,9 @@ export const BRIDGE_OPS = Object.freeze({
   "health.object.delete": { scope: "health", write: true },
   "health.supply.entry": { scope: "health", write: true },
   "health.supply.use": { scope: "health", write: true },
+  "notes.search": { scope: "notes", write: false },
+  "notes.read": { scope: "notes", write: false },
+  "notes.create": { scope: "notes", write: true },
   "nexo.summary": { scope: "nexo", write: false },
   "nexo.transactions": { scope: "nexo", write: false },
   "nexo.investments": { scope: "nexo", write: false },

@@ -32,6 +32,7 @@ const APP_NAMES = {
   kadem_nexo: "Kadem Nexo",
   kadem_health: "Kadem Health",
   kadem_agenda: "Agenda",
+  kadem_notes: "Notas",
 };
 
 // loadingComponent da janela de Produtividade enquanto o chunk dela baixa.

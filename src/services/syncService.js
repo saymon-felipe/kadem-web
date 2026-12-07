@@ -10,6 +10,7 @@ import {
   radioRepository,
   healthRepository,
   agendaRepository,
+  notesRepository,
 } from "./localData";
 
 import { useProjectStore } from "../stores/projects";
@@ -853,6 +854,26 @@ async function syncAgendaDelta() {
   }
 }
 
+async function syncNotesDelta() {
+  const isCurrent = captureSyncSession();
+  const authStore = useAuthStore();
+  const userId = authStore.user?.id;
+  if (!userId) return;
+  let cursor = await notesRepository.getCursor(String(userId));
+  while (isCurrent()) {
+    const response = await api.get('/notes/sync', { params: { cursor, limit: 250 }, timeout: 15000 });
+    if (!isCurrent() || authStore.user?.id !== userId) return;
+    const payload = response.data;
+    if (!payload || typeof payload !== 'object') throw new Error('Resposta de sincronização das notas inválida.');
+    requireSyncArray(payload.changes);
+    const next = Number(payload.next_cursor ?? cursor);
+    if (!Number.isSafeInteger(next) || next < cursor || (payload.has_more && next <= cursor)) throw new Error('Cursor de notas inválido.');
+    await notesRepository.applyChanges(String(userId), payload.changes, next);
+    cursor = next;
+    if (!payload.has_more) return;
+  }
+}
+
 async function processTaskItem(task) {
   if (isRadioInsightsTask(task)) {
     const { user_id, revision: _revision, youtube_id: _youtube_id, ...payload } = task.payload;
@@ -878,6 +899,8 @@ async function processTaskItem(task) {
     await personalSync.health(task);
   } else if (task.type.includes("AGENDA")) {
     await personalSync.agenda(task);
+  } else if (task.type.endsWith("PERSONAL_NOTE")) {
+    await personalSync.notes(task);
   } else if (
     ["CREATE_PROJECT", "DELETE_PROJECT", "REMOVE_PROJECT_MEMBER", "REVOKE_PROJECT_INVITE"].includes(task.type)
   ) {
@@ -939,8 +962,10 @@ export const syncService = {
     try {
       while (true) {
         const pendingTasks = (await syncQueueRepository.getPendingTasks()).filter(task =>
-          (!isRadioInsightsTask(task) && task.type !== "CORRECT_FINANCE_RECEIPT") ||
-          task.payload.user_id === useAuthStore().user?.id);
+          task.type.endsWith('PERSONAL_NOTE')
+            ? String(task.payload?.user_id) === String(useAuthStore().user?.id ?? '')
+            : ((!isRadioInsightsTask(task) && task.type !== "CORRECT_FINANCE_RECEIPT") ||
+              task.payload.user_id === useAuthStore().user?.id));
         if (pendingTasks.length === 0) break;
 
         console.log(`[SyncService] Iniciando sincronização de ${pendingTasks.length} tarefas...`);
@@ -1002,6 +1027,8 @@ export const syncService = {
           await delay(50);
 
           try {
+            // Uma resolução de conflito pode ter removido tarefas que estavam no snapshot da fila.
+            if (task.type.endsWith('PERSONAL_NOTE') && !(await db.syncQueue.get(task.id))) continue;
             await processTaskItem(task);
             if (isRadioInsightsTask(task)) await radioInsightsRepository.deleteAcknowledgedTask(task);
             else await syncQueueRepository.deleteTask(task.id);
@@ -1013,7 +1040,7 @@ export const syncService = {
               const current = await db.syncQueue.get(task.id);
               if (!current || current.status === "FAILED") continue;
             }
-            if (!isReceiptTask && task.type !== "MOVE_FINANCE_TRANSACTIONS" && task.type !== "RADIO_GENRE" &&
+            if (!isReceiptTask && !task.type.endsWith('PERSONAL_NOTE') && task.type !== "MOVE_FINANCE_TRANSACTIONS" && task.type !== "RADIO_GENRE" &&
                 error.response && (error.response.status === 403 || error.response.status === 404)) {
               console.warn(`[SyncService] Erro Fatal (${error.response.status}). Removendo tarefa ${task.type}.`);
               await syncQueueRepository.deleteTask(task.id);
@@ -1084,6 +1111,7 @@ export const syncService = {
       await syncHealthDelta();
       // A agenda também recebe compromissos criados fora do app (Alexa e Google); uma falha aqui não pode travar o resto.
       await syncAgendaDelta().catch((agendaError) => console.warn("[SyncService] Delta da agenda falhou:", agendaError));
+      await syncNotesDelta().catch((notesError) => console.warn("[SyncService] Delta das notas falhou:", notesError));
     } catch (globalError) {
       console.error("[SyncService] Erro Crítico na Fila:", globalError);
     } finally {

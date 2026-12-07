@@ -1940,7 +1940,7 @@ export const usePlayerStore = defineStore("player", {
 
         if (prefs && Object.keys(prefs).length > 0) {
           if (prefs.is_shuffle !== undefined) this.is_shuffle = !!prefs.is_shuffle;
-          if (["radio_flow", "kadem_nexo", "kadem_health", "kadem_agenda"].includes(prefs.active_app)) this.active_app = prefs.active_app;
+          if (["radio_flow", "kadem_nexo", "kadem_health", "kadem_agenda", "kadem_notes"].includes(prefs.active_app)) this.active_app = prefs.active_app;
           if (["music", "podcast"].includes(prefs.active_context)) this.active_context = prefs.active_context;
           if (Array.isArray(prefs.queue) && prefs.queue.every(track => track && typeof track === "object")) this.queue = prefs.queue;
           if (Array.isArray(prefs.podcast_queue) && prefs.podcast_queue.every(ep => ep && typeof ep === "object")) this.podcast_queue = prefs.podcast_queue;
@@ -2143,7 +2143,7 @@ export const usePlayerStore = defineStore("player", {
       ctx.store.podcast_queue = Array.isArray(ctx.store.podcast_queue) ? ctx.store.podcast_queue.filter(ep => ep && typeof ep === 'object' && !Array.isArray(ep)) : [];
       ctx.store.podcast_played_history = Array.isArray(ctx.store.podcast_played_history) ? ctx.store.podcast_played_history.filter(ep => ep && typeof ep === 'object' && !Array.isArray(ep)) : [];
       ctx.store.podcast_playback_rate = Math.min(2.5, Math.max(0.5, Number(ctx.store.podcast_playback_rate) || 1.0));
-      if (![null, 'radio_flow', 'kadem_nexo', 'kadem_health', 'kadem_agenda'].includes(ctx.store.active_app)) ctx.store.active_app = null;
+      if (![null, 'radio_flow', 'kadem_nexo', 'kadem_health', 'kadem_agenda', 'kadem_notes'].includes(ctx.store.active_app)) ctx.store.active_app = null;
       if (!ctx.store.active_app_tabs || typeof ctx.store.active_app_tabs !== 'object' || Array.isArray(ctx.store.active_app_tabs)) ctx.store.active_app_tabs = {};
       ctx.store.is_playing = false;
       ctx.store.is_loading = false;

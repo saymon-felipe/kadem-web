@@ -110,7 +110,7 @@ export const syncQueueRepository = {
   },
   async clearSyncQueue({ preserveRadioInsights = false } = {}) {
     return runDbOperation(() => preserveRadioInsights
-      ? db.syncQueue.filter(task => !['RADIO_REACTION', 'RADIO_GENRE', 'RADIO_LISTENING'].includes(task.type)).delete()
+      ? db.syncQueue.filter(task => !['RADIO_REACTION', 'RADIO_GENRE', 'RADIO_LISTENING', 'UPSERT_PERSONAL_NOTE', 'DELETE_PERSONAL_NOTE'].includes(task.type)).delete()
       : db.syncQueue.clear(), {
       userMessage: "Não foi possível limpar a fila de sincronização offline deste navegador.",
     });

@@ -3,6 +3,7 @@ import { syncQueueRepository } from "./localData/syncQueueRepository";
 import { financeRepository } from "./localData/financeRepository";
 import { healthRepository } from "./localData/healthRepository";
 import { agendaRepository, agendaEventData, buildAgendaUpsertTask } from "./localData/agendaRepository";
+import { notesRepository } from "./localData/notesRepository";
 import { captureSyncSession, assertSyncSession } from "@/utils/syncState";
 import { clampToMacroTone } from "@/utils/colorTones";
 const FINANCE_BATCH_LIMIT = 100;
@@ -713,5 +714,34 @@ export function createPersonalSyncExecutor({ api, getUserId, syncReceipt, delete
     throw new Error(`Tarefa da agenda desconhecida: ${task.type}`);
   }
 
-  return { finance: _handleFinanceTask, health: _handleHealthTask, agenda: _handleAgendaTask };
+  async function notes(task) {
+    let payload = task.payload || {};
+    if (!payload.user_id || String(payload.user_id) !== String(getUserId() ?? '')) throw new Error('NOT_SYNCED: aguardando a conta proprietária das notas.');
+    const session = captureSyncSession();
+    const deleted = task.type === 'DELETE_PERSONAL_NOTE';
+    if (payload.base_revision === undefined) {
+      const local = await notesRepository.getNote(payload.user_id, payload.local_key);
+      if (!local) return;
+      payload = { ...payload, base_revision: Number(local.revision || 0) };
+      // Congela a revisão antes do primeiro envio: o retry da mesma mutação deve ser idêntico.
+      await syncQueueRepository.updateTask(task.id, { payload });
+    }
+    assertSyncSession(session);
+    const data = { local_key: payload.local_key, updated_at: payload.updated_at,
+      base_revision: payload.base_revision, mutation_id: task.idempotency_key };
+    let response;
+    try {
+      response = deleted ? await api.delete('/notes', { data }) : await api.post('/notes', { ...data, data: payload.data });
+    } catch (error) {
+      const conflict = error.response?.data;
+      if (error.response?.status !== 409 || conflict?.code !== 'NOTES_CONFLICT') throw error;
+      assertSyncSession(session);
+      await notesRepository.resolveConflict(payload.user_id, task, conflict);
+      return;
+    }
+    assertSyncSession(session);
+    await notesRepository.acknowledge(payload.user_id, payload, response.data || {}, deleted);
+  }
+
+  return { finance: _handleFinanceTask, health: _handleHealthTask, agenda: _handleAgendaTask, notes };
 }

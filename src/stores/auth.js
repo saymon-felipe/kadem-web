@@ -12,6 +12,8 @@ import { usePlayerStore } from "./player";
 import { useRadioInsightsStore } from './radioInsights';
 import { useHealthStore } from './health';
 import { useAgendaStore } from './agenda';
+import { useNotesStore } from './notes';
+import { clearNotesDrafts } from '@/components/notes/notesDrafts';
 import { isLocalDbUnavailableError } from "@/db";
 import { authenticateWithBiometrics } from "@/services/biometricAuth";
 import { securityService } from "@/services/securityService";
@@ -156,10 +158,12 @@ export const useAuthStore = defineStore("auth", {
       const radioStore = useRadioStore();
       const playerStore = usePlayerStore();
       const userIdToClear = this.user?.id;
+      clearNotesDrafts(String(userIdToClear || ''));
       // Invalida pulls em andamento antes de qualquer limpeza assíncrona do banco.
       kanbanStore.clearState();
       useHealthStore().clearState();
       useAgendaStore().clearState();
+      useNotesStore().clearState();
 
       try {
         await playerStore.stop_listening_tracking();

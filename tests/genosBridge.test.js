@@ -79,7 +79,7 @@ test("o Nexo é somente leitura e toda escrita exige confirmação", () => {
   const writes = Object.entries(BRIDGE_OPS).filter(([, info]) => info.write).map(([op]) => op);
   assert.deepEqual(writes.sort(), [
     "agenda.create", "agenda.delete", "agenda.update",
-    "health.object.create", "health.object.delete", "health.object.update", "health.supply.entry", "health.supply.use",
+    "health.object.create", "health.object.delete", "health.object.update", "health.supply.entry", "health.supply.use", "notes.create",
   ]);
 });
 
@@ -519,4 +519,24 @@ test("a resposta ao Genos tenta o endereço local, cai para o valor aceito pelo 
   } finally {
     await server.close();
   }
+});
+
+test("notas do Genos pesquisam e leem localmente e criação exige confirmação e é idempotente", async () => {
+  const server = await startServer();
+  try {
+    const { createGenosBridge } = await server.ssrLoadModule("/src/services/genosBridge/index.js");
+    const id = "12345678-1234-4234-8234-123456789abc";
+    const rows = [];
+    const notes = { notes: rows, async loadLocalNotes() {}, async createNote(data) { rows.push(data); return data; } };
+    const bridge = createGenosBridge({ stores: { notes: () => notes, auth: () => ({ user: { id: 1 } }), agenda: () => ({ events: [] }), health: () => ({}) }, sync: { runDeferred: (fn) => fn() } });
+    const args = { id, title: "Café", content: "Ideia para amanhã" };
+    assert.equal((await bridge.execute({ op: "notes.create", args })).code, "confirmation_required");
+    assert.equal(rows.length, 0);
+    assert.equal((await bridge.execute({ op: "notes.create", args, confirmed: true })).ok, true);
+    assert.equal((await bridge.execute({ op: "notes.create", args, confirmed: true })).data.already_exists, true);
+    assert.equal(rows.length, 1);
+    assert.equal((await bridge.execute({ op: "notes.search", args: { query: "cafe" } })).data.notes[0].id, id);
+    assert.equal((await bridge.execute({ op: "notes.read", args: { id } })).data.note.content, args.content);
+    assert.equal((await bridge.execute({ op: "notes.read", args: { id: "inválido" } })).code, "bad_request");
+  } finally { await server.close(); }
 });

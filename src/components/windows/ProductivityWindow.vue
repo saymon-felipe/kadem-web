@@ -40,6 +40,12 @@
           <p>Compromissos, Health e Google Agenda.</p>
         </div>
 
+        <div class="app-card" @click="open_app('kadem_notes')">
+          <div class="icon-wrapper gradient-notes"><font-awesome-icon icon="pen" /></div>
+          <span>Notas</span>
+          <p>Suas ideias, sempre à mão.</p>
+        </div>
+
         <div class="app-card disabled">
           <div class="icon-wrapper gradient-gray">
             <font-awesome-icon icon="list-check" />
@@ -72,6 +78,9 @@
       <ContentErrorBoundary v-if="active_app === 'kadem_agenda'" title="Não foi possível exibir a Agenda" action-label="Voltar aos aplicativos" @action="close_app">
         <AgendaWindow />
       </ContentErrorBoundary>
+      <ContentErrorBoundary v-if="active_app === 'kadem_notes'" title="Não foi possível exibir as Notas" action-label="Voltar aos aplicativos" @action="close_app">
+        <NotesApp />
+      </ContentErrorBoundary>
     </div>
   </div>
 </template>
@@ -84,12 +93,13 @@ import RadioFlow from "../radio/RadioFlow.vue";
 import KademNexo from "../finance/KademNexo.vue";
 import HealthWindow from "./HealthWindow.vue";
 import AgendaWindow from "../agenda/AgendaWindow.vue";
+import NotesApp from "./NotesApp.vue";
 import { mobileNavigationMixin } from "@/utils/mobileNavigation";
 import ContentErrorBoundary from "@/components/ui/ContentErrorBoundary.vue";
 
 export default {
   mixins: [mobileNavigationMixin],
-  components: { RadioFlow, KademNexo, HealthWindow, AgendaWindow, ContentErrorBoundary },
+  components: { RadioFlow, KademNexo, HealthWindow, AgendaWindow, NotesApp, ContentErrorBoundary },
   props: ["windowId"], // Recebe o ID da janela do BaseWindow
   data() {
     return {
@@ -252,6 +262,9 @@ export default {
 }
 .gradient-agenda {
   background: linear-gradient(135deg, #14b8a6, #3b82f6);
+}
+.gradient-notes {
+  background: linear-gradient(135deg, #a78bfa, #6256c9);
 }
 .gradient-gray {
   background: var(--gray-300);

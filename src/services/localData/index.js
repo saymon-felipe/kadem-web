@@ -12,3 +12,4 @@ export * from './financeRepository';
 export * from './healthRepository';
 
 export * from './agendaRepository';
+export * from './notesRepository';

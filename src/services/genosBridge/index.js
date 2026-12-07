@@ -8,6 +8,7 @@ import {
 } from "@/utils/genos_bridge";
 import { createAgendaOps } from "./agenda";
 import { createHealthOps } from "./health";
+import { createNotesOps } from "./notes";
 import { createNexoOps } from "./nexo";
 
 /**
@@ -21,6 +22,7 @@ export function createGenosBridge({ stores, finance, physical, sync, pairVoice, 
   function handlers() {
     const agenda = createAgendaOps({ agenda: stores.agenda(), health: stores.health(), now });
     const health = createHealthOps({ health: stores.health(), now });
+    const notes = stores.notes ? createNotesOps({ notes: stores.notes() }) : null;
     const nexo = createNexoOps({ finance, physical, online, now });
     return {
       "agenda.list": agenda.list,
@@ -35,6 +37,9 @@ export function createGenosBridge({ stores, finance, physical, sync, pairVoice, 
       "health.object.delete": health.delete,
       "health.supply.entry": health.entry,
       "health.supply.use": health.use,
+      "notes.search": notes?.search,
+      "notes.read": notes?.read,
+      "notes.create": notes?.create,
       "nexo.summary": nexo.summary,
       "nexo.transactions": nexo.transactions,
       "nexo.investments": nexo.investments,
