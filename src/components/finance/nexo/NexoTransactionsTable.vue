@@ -159,7 +159,6 @@
                 <font-awesome-icon v-if="transaction.provider === 'FISCAL_RECEIPT'" icon="receipt" />
                 {{ sourceLabel(transaction) }}
               </span>
-              <small v-if="transaction.is_ignored" class="ignored-label">Ignorado</small>
             </td>
             <td class="col-amount right value-cell">
               <strong :class="transaction.type">{{ formatSignedMoney(transaction) }}</strong>
@@ -178,6 +177,7 @@
                 <button
                   class="icon-btn small"
                   :title="transaction.is_ignored ? 'Reexibir' : 'Ignorar'"
+                  :aria-label="transaction.is_ignored ? 'Reexibir transação ignorada' : 'Ignorar transação'"
                   @click="$emit('toggle-ignored', transaction)"
                 >
                   <font-awesome-icon :icon="transaction.is_ignored ? 'eye-slash' : 'eye'" />
@@ -273,7 +273,6 @@
                 <font-awesome-icon v-if="transaction.provider === 'FISCAL_RECEIPT'" icon="receipt" />
                 {{ sourceLabel(transaction) }}
               </span>
-              <span v-if="transaction.is_ignored" class="source-tag">Ignorado</span>
               <template v-if="shouldShowPaymentOrigin(transaction)">
                 <NexoPaymentBadges :transaction="transaction" :credit-cards="creditCards" />
                 <NexoPaymentOriginDropdown
@@ -317,6 +316,7 @@
               <button
                 class="icon-btn small"
                 :title="transaction.is_ignored ? 'Reexibir' : 'Ignorar'"
+                :aria-label="transaction.is_ignored ? 'Reexibir transação ignorada' : 'Ignorar transação'"
                 @click="$emit('toggle-ignored', transaction)"
               >
                 <font-awesome-icon :icon="transaction.is_ignored ? 'eye-slash' : 'eye'" />
@@ -912,17 +912,8 @@ tr:hover td {
   gap: 5px;
 }
 
-.ignored .desc-text,
-.ignored .value-cell strong,
-.ignored .amount-badge strong {
-  color: var(--text-secondary);
-}
-
-.ignored-label {
-  display: block;
-  margin-top: var(--space-1);
-  color: var(--text-secondary);
-  font-size: var(--fontsize-xs);
+.ignored {
+  opacity: 0.5;
 }
 
 .source-tag.fiscal-receipt {
