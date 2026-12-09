@@ -506,6 +506,113 @@ test("pulls concorrentes do Nexo preservam a meta local pendente", async () => {
   }
 });
 
+const settlesWithin = (promise, ms) =>
+  Promise.race([promise.then(() => true), new Promise((resolve) => setTimeout(() => resolve(false), ms))]);
+
+test('a fila de sync termina mesmo sobrando tarefa que nenhuma passada conclui', { timeout: 30000 }, async () => {
+  const server = await createViteServer();
+  let db;
+  try {
+    const m = await loadOfflineFinance(server);
+    db = m.db;
+    m.setOnline(true);
+    // Tarefa de projeto sem ID de servidor: processProjectSync a ignora e ela nunca sai da fila. O laco
+    // antigo repetia a leitura para sempre e o `await` de quem salvou nunca voltava.
+    await m.syncQueueRepository.addSyncQueueTask({
+      type: 'SYNC_PROJECT_CHANGE',
+      payload: { localId: 'projeto-local', field: 'name', value: 'Sem ID', timestamp: new Date().toISOString() },
+    });
+    const { data, synced } = await m.financeService.createCategory(
+      { name: 'Sub', macro_category: 'Nova macro', macro_color: '#336699', type: 'EXPENSE' }, { waitForSync: false });
+    assert.equal(data.name, 'Sub');
+    const finished = await settlesWithin(synced, 5000);
+    // Solta o laco antigo, se ele ainda existir, para o processo de teste conseguir encerrar.
+    if (!finished) await m.syncQueueRepository.clearSyncQueue();
+    assert.ok(finished, 'processSyncQueue não terminou: a fila ficou girando');
+    assert.ok(m.posts.some((post) => post.url === '/finance/categories' && post.body.name === 'Sub'));
+    assert.deepEqual((await m.syncQueueRepository.getPendingTasks()).map((task) => task.type), ['SYNC_PROJECT_CHANGE']);
+  } finally {
+    db?.close();
+    await server.close();
+  }
+});
+
+test('a fila de sync termina quando uma dependência adiada convive com tarefas fora da passada', { timeout: 30000 }, async () => {
+  const server = await createViteServer();
+  let db;
+  try {
+    const m = await loadOfflineFinance(server);
+    db = m.db;
+    m.setOnline(true);
+    // Categoria que so existe localmente e cuja edicao chega sem o CREATE correspondente: o ID do servidor
+    // nunca vira numerico e a tarefa e adiada (FINANCE_NOT_SYNCED) em toda passada.
+    const localId = await m.addCategory({ id: 'so-local', name: 'Local', type: 'EXPENSE' });
+    await m.syncQueueRepository.addSyncQueueTask({
+      type: 'UPDATE_FINANCE_CATEGORY',
+      payload: { id: 'so-local', local_id: localId, data: { name: 'Local 2' } },
+    });
+    await m.syncQueueRepository.addSyncQueueTask({
+      type: 'SYNC_PROJECT_CHANGE',
+      payload: { localId: 'projeto-local', field: 'name', value: 'Sem ID', timestamp: new Date().toISOString() },
+    });
+    const finished = await settlesWithin(m.syncService.processSyncQueue(), 5000);
+    if (!finished) await m.syncQueueRepository.clearSyncQueue();
+    assert.ok(finished, 'processSyncQueue não terminou: a fila ficou girando');
+    assert.equal(m.posts.length, 0);
+    assert.equal((await m.syncQueueRepository.getPendingTasks()).length, 2);
+  } finally {
+    db?.close();
+    await server.close();
+  }
+});
+
+test('salvar categoria fecha o modal após a escrita local, sem esperar o servidor', { timeout: 30000 }, async () => {
+  const server = await createViteServer();
+  let db;
+  try {
+    const m = await loadOfflineFinance(server);
+    db = m.db;
+    m.setOnline(true);
+    const { default: Nexo } = await server.ssrLoadModule('/src/components/finance/KademNexo.vue');
+    let answer;
+    m.api.post = (url, body) => new Promise((resolve) => {
+      answer = () => resolve({ data: { id: 55, ...body } });
+    });
+    const loads = [];
+    const track = (name) => () => { loads.push(name); };
+    const context = {
+      savingCategory: false,
+      showCategoryForm: true,
+      pendingCategorySelection: null,
+      categoryForm: { name: 'Sub', macro_category: 'Nova macro', macro_color: '#336699', color: '#336699', type: 'EXPENSE', icon: 'tag' },
+      loadMacroCategories: track('macros'),
+      loadCategories: track('categories'),
+      loadDashboard: track('dashboard'),
+      loadInvestments: track('investments'),
+      applyPendingCategorySelection: track('selection'),
+    };
+    context.persistCategoryForm = Nexo.methods.persistCategoryForm.bind(context);
+    context.finishCategorySave = Nexo.methods.finishCategorySave.bind(context);
+
+    const saving = Nexo.methods.saveCategoryForm.call(context);
+    const deadline = Date.now() + 5000;
+    while (context.showCategoryForm && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+
+    assert.equal(context.showCategoryForm, false, 'o modal continuou aberto aguardando o servidor');
+    assert.equal(context.savingCategory, false);
+    assert.ok((await m.financeRepository.getCategories()).some((category) => category.name === 'Sub'));
+    // O servidor ainda nao respondeu: as visoes dependentes do envio so recarregam depois dele.
+    assert.ok(!loads.includes('dashboard'));
+    while (!answer && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+    answer();
+    await saving;
+    assert.deepEqual(loads.slice(-3), ['dashboard', 'investments', 'selection']);
+  } finally {
+    db?.close();
+    await server.close();
+  }
+});
+
 test("tarefa enfileirada durante uma execucao da fila e processada, nao fica parada", { timeout: 30000 }, async () => {
   const server = await createViteServer();
   let db;

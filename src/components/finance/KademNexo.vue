@@ -3058,11 +3058,16 @@ export default {
     async saveCategoryForm() {
       if (this.savingCategory) return;
       this.savingCategory = true;
+      let result;
       try {
-        await this.persistCategoryForm();
+        // A categoria ja esta salva localmente quando persistCategoryForm volta e o modal ja foi fechado nesse
+        // ponto; o envio ao servidor (`result.synced`) segue em segundo plano. Antes o modal esperava a fila
+        // de sync inteira e, se ela demorasse ou nao terminasse, ficava em "Salvando..." para sempre.
+        result = await this.persistCategoryForm();
       } finally {
         this.savingCategory = false;
       }
+      await this.finishCategorySave(result);
     },
     async persistCategoryForm() {
       const payload = { ...this.categoryForm };
@@ -3071,15 +3076,18 @@ export default {
       const macroColor = payload.macro_color || "#999999";
       payload.color = clampToMacroTone(payload.color || macroColor, macroColor);
 
-      let savedCategory = null;
-      if (payload.id) {
-        const { data } = await financeService.updateCategory(payload.id, payload);
-        savedCategory = data;
-      } else {
-        const { data } = await financeService.createCategory(payload);
-        savedCategory = data;
-      }
+      const options = { waitForSync: false };
+      const result = payload.id
+        ? await financeService.updateCategory(payload.id, payload, options)
+        : await financeService.createCategory(payload, options);
       this.showCategoryForm = false;
+      return result;
+    },
+    async finishCategorySave({ data: savedCategory, synced }) {
+      // Mostra a categoria (e a macro criada junto) na hora, a partir do que ja esta gravado localmente.
+      await Promise.all([this.loadMacroCategories(), this.loadCategories()]);
+      // Depois do envio, o servidor pode ter criado a macro, a gemea de investimento e novos IDs.
+      await synced;
       await Promise.all([
         this.loadMacroCategories(),
         this.loadCategories(),
@@ -3106,11 +3114,14 @@ export default {
     async saveMacroForm() {
       if (this.savingMacro) return;
       this.savingMacro = true;
+      let result;
       try {
-        await this.persistMacroForm();
+        // Mesmo contrato de saveCategoryForm: o modal fecha apos a escrita local e o servidor e esperado depois.
+        result = await this.persistMacroForm();
       } finally {
         this.savingMacro = false;
       }
+      await this.finishMacroSave(result);
     },
     async persistMacroForm() {
       const macroId = this.macroForm.original_id || this.macroForm.id || null;
@@ -3120,12 +3131,16 @@ export default {
         is_investment: this.macroForm.is_investment,
       };
 
-      if (macroId) {
-        await financeService.updateMacroCategory(macroId, payload);
-      } else {
-        await financeService.createMacroCategory(payload);
-      }
+      const options = { waitForSync: false };
+      const result = macroId
+        ? await financeService.updateMacroCategory(macroId, payload, options)
+        : await financeService.createMacroCategory(payload, options);
       this.showMacroForm = false;
+      return result;
+    },
+    async finishMacroSave({ synced }) {
+      await Promise.all([this.loadMacroCategories(), this.loadCategories()]);
+      await synced;
       await Promise.all([
         this.loadMacroCategories(),
         this.loadCategories(),

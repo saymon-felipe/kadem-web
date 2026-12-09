@@ -563,29 +563,34 @@ export const financeService = {
     }
   },
 
-  async createMacroCategory(data) {
+  // Macro e categoria seguem o mesmo contrato dos lancamentos: a escrita local ja aconteceu quando a chamada
+  // volta e `synced` e a promessa do envio. Quem passa `{ waitForSync: false }` fecha o modal na hora e espera
+  // `synced` em segundo plano; sem opcao, o comportamento antigo (aguardar o servidor) continua.
+  async createMacroCategory(data, options) {
     const cleanData = toPlain(data);
     const local = await financeRepository.createLocalMacroCategory(cleanData);
-    await enqueue("CREATE_FINANCE_MACRO_CATEGORY", { local_id: local.local_id, data: cleanData });
-    return response(local);
+    const { synced } = await enqueue("CREATE_FINANCE_MACRO_CATEGORY", { local_id: local.local_id, data: cleanData }, options);
+    return { ...response(local), synced };
   },
 
-  async updateMacroCategory(id, data) {
+  async updateMacroCategory(id, data, options) {
     const cleanData = toPlain(data);
     const current = findLocalMacro(await financeRepository.getMacroCategories(), id);
     const local = await financeRepository.updateLocalMacroCategory(id, cleanData);
     if (!local) throw new Error("Macro categoria local não encontrada.");
     const shouldEnqueueUpdate = await preparePendingMacroUpdate(current, local, cleanData);
+    let synced;
     if (shouldEnqueueUpdate) {
-      await enqueue("UPDATE_FINANCE_MACRO_CATEGORY", {
+      ({ synced } = await enqueue("UPDATE_FINANCE_MACRO_CATEGORY", {
         id,
         local_id: local.local_id,
         data: cleanData,
-      });
+      }, options));
     } else {
-      await syncService.processSyncQueue();
+      synced = syncService.processSyncQueue();
+      if (options?.waitForSync !== false) await synced;
     }
-    return response(local);
+    return { ...response(local), synced };
   },
 
   async deleteMacroCategory(id) {
@@ -700,18 +705,18 @@ export const financeService = {
     }
   },
 
-  async createCategory(data) {
+  async createCategory(data, options) {
     const cleanData = toPlain(data);
     const local = await financeRepository.createLocalCategory(cleanData);
-    await enqueue("CREATE_FINANCE_CATEGORY", { local_id: local.local_id, data: cleanData });
-    return response(local);
+    const { synced } = await enqueue("CREATE_FINANCE_CATEGORY", { local_id: local.local_id, data: cleanData }, options);
+    return { ...response(local), synced };
   },
 
-  async updateCategory(id, data) {
+  async updateCategory(id, data, options) {
     const cleanData = toPlain(data);
     const local = await financeRepository.updateLocalCategory(id, cleanData);
-    await enqueue("UPDATE_FINANCE_CATEGORY", { id, local_id: local.local_id, data: cleanData });
-    return response(local);
+    const { synced } = await enqueue("UPDATE_FINANCE_CATEGORY", { id, local_id: local.local_id, data: cleanData }, options);
+    return { ...response(local), synced };
   },
 
   async deleteCategory(id) {

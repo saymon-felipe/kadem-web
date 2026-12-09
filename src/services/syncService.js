@@ -960,12 +960,14 @@ export const syncService = {
     isProcessing = true;
 
     try {
+      const readRunnableTasks = async () => (await syncQueueRepository.getPendingTasks()).filter(task =>
+        task.type.endsWith('PERSONAL_NOTE')
+          ? String(task.payload?.user_id) === String(useAuthStore().user?.id ?? '')
+          : ((!isRadioInsightsTask(task) && task.type !== "CORRECT_FINANCE_RECEIPT") ||
+            task.payload.user_id === useAuthStore().user?.id));
+
       while (true) {
-        const pendingTasks = (await syncQueueRepository.getPendingTasks()).filter(task =>
-          task.type.endsWith('PERSONAL_NOTE')
-            ? String(task.payload?.user_id) === String(useAuthStore().user?.id ?? '')
-            : ((!isRadioInsightsTask(task) && task.type !== "CORRECT_FINANCE_RECEIPT") ||
-              task.payload.user_id === useAuthStore().user?.id));
+        const pendingTasks = await readRunnableTasks();
         if (pendingTasks.length === 0) break;
 
         console.log(`[SyncService] Iniciando sincronização de ${pendingTasks.length} tarefas...`);
@@ -1016,7 +1018,6 @@ export const syncService = {
           return new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime();
         });
 
-        let hadDeferredDependency = false;
         let hadFailure = false;
 
         for (const task of sortedTasks) {
@@ -1054,7 +1055,6 @@ export const syncService = {
 
             const msg = error.message || "";
             if (msg.includes("NOT_SYNCED")) {
-              hadDeferredDependency = true;
               console.warn(`[SyncService] Adiado: ${task.type} (Dependência não resolvida)`);
               continue;
             }
@@ -1103,10 +1103,13 @@ export const syncService = {
           break;
         }
 
-        if (hadDeferredDependency) {
-          const remainingTasks = await syncQueueRepository.getPendingTasks();
-          if (remainingTasks.length === sortedTasks.length) break;
-        }
+        // Uma nova passada so adianta se a anterior tirou alguma tarefa da fila (concluida, descartada ou
+        // reagendada para o futuro). Sem progresso, repetir a leitura nao muda nada e o laco girava para sempre
+        // enquanto sobrasse uma tarefa que ninguem conclui (dependencia adiada, tarefa de projeto ou conta sem
+        // ID de servidor...). Como `processSyncQueue` segura o lock `kadem-background` ate aqui, isso travava
+        // todo `await` de sincronizacao, inclusive o "Salvando..." dos formularios, e as demais sincronizacoes.
+        const remainingIds = new Set((await readRunnableTasks()).map((task) => task.id));
+        if (!pendingTasks.some((task) => !remainingIds.has(task.id))) break;
       }
       await syncHealthDelta();
       // A agenda também recebe compromissos criados fora do app (Alexa e Google); uma falha aqui não pode travar o resto.
