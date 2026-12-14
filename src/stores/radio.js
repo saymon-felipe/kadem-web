@@ -9,6 +9,7 @@ import { useRadioInsightsStore } from './radioInsights';
 import { useUtilsStore } from "@/stores/utils";
 import { db } from "../db";
 import { captureSyncSession, normalizeSyncTimestamp, readSyncTimestamp, writeSyncTimestamp, requireSyncArray } from "../utils/syncState";
+import { fetchMediaBlobWithRetry } from "../utils/media_download";
 
 export const useRadioStore = defineStore("radio", {
   state: () => ({
@@ -365,33 +366,42 @@ export const useRadioStore = defineStore("radio", {
               `[RadioStore] Baixando ${media === "video" ? `vídeo ${video_quality_number}p` : "áudio"}: ${track.title}`,
             );
             const authStore = useAuthStore();
-            const token = authStore.getToken;
+            const buildEndpoint = () => {
+              const query = new URLSearchParams({ nocache: String(Date.now()) });
+              if (media === "video") query.set("quality", String(video_quality_number));
+              return `${apiServices.MEDIA_ENGINE}/${media === "video" ? "video" : "stream"}/${track.youtube_id}?${query.toString()}`;
+            };
 
-            const query = new URLSearchParams({ nocache: String(Date.now()) });
-            if (media === "video") query.set("quality", String(video_quality_number));
-            const endpoint = `${apiServices.MEDIA_ENGINE}/${media === "video" ? "video" : "stream"}/${track.youtube_id}?${query.toString()}`;
-
-            const response = await api.get(endpoint, {
-              responseType: "blob",
-              timeout: 0,
-              headers: {
-                "Cache-Control": "no-cache",
-                Authorization: `Bearer ${token}`,
+            media_blob = await fetchMediaBlobWithRetry({
+              buildEndpoint,
+              shouldContinue: () => Boolean(authStore.getToken),
+              onRetry: () => {
+                this.active_downloads[track.local_id] = 0;
               },
-              onDownloadProgress: (progressEvent) => {
-                const total = progressEvent.total || estimatedTotal;
-                const current = progressEvent.loaded;
+              request: (endpoint) => {
+                this.active_downloads[track.local_id] = 0;
+                return api.get(endpoint, {
+                  responseType: "blob",
+                  timeout: 0,
+                  headers: {
+                    "Cache-Control": "no-cache",
+                    Authorization: `Bearer ${authStore.getToken}`,
+                  },
+                  onDownloadProgress: (progressEvent) => {
+                    const total = progressEvent.total || estimatedTotal;
+                    const current = progressEvent.loaded;
 
-                if (total > 0) {
-                  let percent = Math.floor((current / total) * 100);
+                    if (total > 0) {
+                      let percent = Math.floor((current / total) * 100);
 
-                  if (percent >= 100) percent = 99;
+                      if (percent >= 100) percent = 99;
 
-                  this.active_downloads[track.local_id] = percent;
-                }
+                      this.active_downloads[track.local_id] = percent;
+                    }
+                  },
+                });
               },
             });
-            media_blob = response.data;
           }
         }
 
