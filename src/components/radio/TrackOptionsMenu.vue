@@ -69,6 +69,17 @@
             />
             <span>{{ lyrics_download_label }}</span>
           </button>
+
+          <button
+            class="menu-item"
+            :class="{ 'disabled-item': !hasAudio }"
+            :disabled="!hasAudio"
+            :title="device_download_unavailable_title"
+            @click="$emit('download-to-device')"
+          >
+            <font-awesome-icon icon="download" />
+            <span>Baixar no dispositivo</span>
+          </button>
         </SubmenuTrigger>
 
         <button class="menu-item" @click="$emit('add-queue')">
@@ -136,6 +147,7 @@ export default {
     "download-audio",
     "download-video",
     "download-lyrics",
+    "download-to-device",
     "add-queue",
     "add-to-playlist",
     "copy-link",
@@ -182,6 +194,10 @@ export default {
       if (this.canDownloadLyrics) return "";
       if (this.isUploadedTrack) return "Não disponível para músicas enviadas";
       return this.download_unavailable_title;
+    },
+    device_download_unavailable_title() {
+      if (this.hasAudio) return "";
+      return "Baixe a música no navegador primeiro";
     },
   },
   watch: {

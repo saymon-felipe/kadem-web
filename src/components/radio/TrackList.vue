@@ -199,7 +199,8 @@
           :playlists="radioStore.playlists" :existing-in-playlists="existing_track_playlist_ids"
           @close="show_options_menu = false" @copy-link="handle_copy_link" @delete="handle_delete"
           @download-audio="handle_download_audio" @download-video="handle_download_video"
-          @download-lyrics="handle_download_lyrics" @add-queue="handle_add_queue"
+          @download-lyrics="handle_download_lyrics" @download-to-device="handle_download_to_device"
+          @add-queue="handle_add_queue"
           @add-to-playlist="handle_add_to_playlist" />
       </Teleport>
     </div>
@@ -213,10 +214,17 @@ import { useRadioStore } from "@/stores/radio";
 import { useUtilsStore } from "@/stores/utils";
 import { usePlayerStore } from "@/stores/player";
 import { useAuthStore } from "@/stores/auth";
+import { useAppStore } from "@/stores/app";
 import TrackOptionsMenu from "./TrackOptionsMenu.vue";
 import { decode_html_entities } from "@/utils/string_helpers";
 import { get_visible_playlist_tracks } from "@/utils/playlist_tracks.js";
+import {
+  buildTrackDeviceFilename,
+  resolveTrackCachedBlob,
+  triggerBlobDownload,
+} from "@/utils/track_device_download.js";
 import { getOfflineVideoQualities, getPlanLimits } from "@/services/subscription_plans.js";
+import { radioRepository } from "@/services/localData";
 import { db } from "@/db";
 import kadem_default_music from "@/assets/images/kadem-default-music.jpg";
 import TrackReaction from './TrackReaction.vue';
@@ -551,6 +559,32 @@ export default {
         force: this.track_has_lyrics(track) || this.track_lyrics_unavailable(track),
       });
       this.show_options_menu = false;
+    },
+
+    async handle_download_to_device() {
+      const track = this.selected_track_for_menu;
+      this.show_options_menu = false;
+      if (!track || !this.radioStore.hasTrackAudio(track)) return;
+
+      try {
+        const blob = await resolveTrackCachedBlob(track, radioRepository);
+        if (!blob) {
+          useAppStore().showToast?.({
+            message: "Música não encontrada no armazenamento do navegador.",
+            type: "error",
+          });
+          return;
+        }
+
+        const file_name = buildTrackDeviceFilename(track, blob);
+        triggerBlobDownload(blob, file_name);
+      } catch (error) {
+        console.error("Erro ao baixar música no dispositivo:", error);
+        useAppStore().showToast?.({
+          message: "Não foi possível baixar a música no dispositivo.",
+          type: "error",
+        });
+      }
     },
 
     async handle_copy_link() {
