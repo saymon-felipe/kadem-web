@@ -173,6 +173,11 @@ db.version(33).stores({
   personal_notes_sync_state: '&user_id',
 });
 
+db.version(34).stores({
+  media_downloads: "&key, youtube_id, local_id, status, updated_at",
+  media_download_chunks: "&[key+seq], key",
+});
+
 function canUseBrowserStorage() {
   return typeof window !== "undefined" && typeof window.sessionStorage !== "undefined";
 }

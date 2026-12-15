@@ -9,7 +9,22 @@ import { useRadioInsightsStore } from './radioInsights';
 import { useUtilsStore } from "@/stores/utils";
 import { db } from "../db";
 import { captureSyncSession, normalizeSyncTimestamp, readSyncTimestamp, writeSyncTimestamp, requireSyncArray } from "../utils/syncState";
-import { fetchMediaBlobWithRetry } from "../utils/media_download";
+import { downloadMediaProgressively } from "../utils/media_download";
+
+const runningDownloads = new Map();
+let isPageUnloading = false;
+
+if (typeof window !== "undefined") {
+  const markUnloading = () => {
+    isPageUnloading = true;
+  };
+  window.addEventListener("beforeunload", markUnloading);
+  window.addEventListener("pagehide", markUnloading);
+}
+
+function buildDownloadKey(track, media) {
+  return `${media}:${track.youtube_id || track.local_id}`;
+}
 
 export const useRadioStore = defineStore("radio", {
   state: () => ({
@@ -130,12 +145,63 @@ export const useRadioStore = defineStore("radio", {
         });
 
         console.log(`[RadioStore] Sistema Offline Inicializado: ${new Set([...audioIds, ...videoIds]).size} faixas disponíveis.`);
+        await this.restorePendingDownloadsUI();
+        void this.resumePendingDownloads();
       } catch (error) {
         console.error("[RadioStore] Falha ao carregar do Dexie:", error);
       }
     },
 
+    async restorePendingDownloadsUI() {
+      try {
+        const pending = await radioRepository.getPendingMediaDownloads();
+        for (const record of pending) {
+          const media = record.media || "audio";
+          const alreadyOffline = record.youtube_id && (
+            media === "video"
+              ? this.downloaded_video_youtube_ids[record.youtube_id]
+              : this.downloaded_youtube_ids[record.youtube_id]
+          );
+          if (alreadyOffline) {
+            await radioRepository.clearMediaDownload(record.key).catch(() => {});
+            continue;
+          }
+          if (record.local_id !== undefined && record.local_id !== null) {
+            this.active_downloads[record.local_id] = Number(record.progress) || 0;
+            this.active_download_types[record.local_id] = media;
+          }
+        }
+      } catch (error) {
+        console.warn("[RadioStore] Falha ao restaurar downloads pendentes:", error);
+      }
+    },
+
+    async resumePendingDownloads() {
+      const authStore = useAuthStore();
+      if (!authStore.getToken) return;
+
+      try {
+        const pending = await radioRepository.getPendingMediaDownloads();
+        for (const record of pending) {
+          if (runningDownloads.has(record.key) || !record.track) continue;
+          void this.downloadTrack(record.track, {
+            media: record.media || "audio",
+            video_quality: record.video_quality || 480,
+            resume: true,
+          });
+        }
+      } catch (error) {
+        console.warn("[RadioStore] Falha ao retomar downloads pendentes:", error);
+      }
+    },
+
     async clearState() {
+      for (const controller of runningDownloads.values()) {
+        controller.abort();
+      }
+      runningDownloads.clear();
+      this.active_downloads = {};
+      this.active_download_types = {};
       this.playlists = [];
       this.lastSyncTimestamp = null;
       this.offline_synced_ids = {};
@@ -235,6 +301,7 @@ export const useRadioStore = defineStore("radio", {
           this.lastSyncTimestamp = writeSyncTimestamp("kadem_radio_last_sync", server_timestamp);
         }
         await useRadioInsightsStore().pullReactions();
+        void this.resumePendingDownloads();
       } catch (error) {
         console.warn("[RadioStore] Pull falhou ou offline:", error.message);
       }
@@ -319,17 +386,16 @@ export const useRadioStore = defineStore("radio", {
       }
     },
 
-    async downloadTrack(track, { force = false, media = "audio", video_quality = 480 } = {}) {
-      if (this.active_downloads[track.local_id] !== undefined) return;
+    async downloadTrack(track, { force = false, media = "audio", video_quality = 480, resume = false } = {}) {
+      const downloadKey = buildDownloadKey(track, media);
+      if (runningDownloads.has(downloadKey)) return;
 
       const has_media = media === "video" ? this.hasTrackVideo(track) : this.hasTrackAudio(track);
       if (has_media && !force) {
         track.is_offline = true;
+        await radioRepository.clearMediaDownload(downloadKey).catch(() => {});
         return;
       }
-
-      this.active_downloads[track.local_id] = 0;
-      this.active_download_types[track.local_id] = media;
 
       const video_quality_number = Number(video_quality) || 480;
       const video_bytes_per_second = {
@@ -343,8 +409,19 @@ export const useRadioStore = defineStore("radio", {
         : 16000;
 
       const estimatedTotal = (track.duration_seconds || 0) * BYTES_PER_SECOND;
+      const controller = new AbortController();
+      runningDownloads.set(downloadKey, controller);
 
       try {
+        const existingRecord = force ? null : await radioRepository.getMediaDownload(downloadKey);
+        if (force) {
+          await radioRepository.clearMediaDownload(downloadKey).catch(() => {});
+        }
+
+        const initialProgress = resume && existingRecord ? (Number(existingRecord.progress) || 0) : 0;
+        this.active_downloads[track.local_id] = initialProgress;
+        this.active_download_types[track.local_id] = media;
+
         const is_cached = media === "video"
           ? await radioRepository.hasGlobalVideo(track.youtube_id)
           : await radioRepository.hasGlobalAudio(track.youtube_id);
@@ -358,7 +435,7 @@ export const useRadioStore = defineStore("radio", {
             console.log(`[RadioStore] Baixando música enviada: ${track.title}`);
             this.active_downloads[track.local_id] = 50;
 
-            const fetch_response = await fetch(track.storage_key);
+            const fetch_response = await fetch(track.storage_key, { signal: controller.signal });
             if (!fetch_response.ok) throw new Error("Falha ao baixar o arquivo enviado.");
             media_blob = await fetch_response.blob();
           } else {
@@ -372,34 +449,53 @@ export const useRadioStore = defineStore("radio", {
               return `${apiServices.MEDIA_ENGINE}/${media === "video" ? "video" : "stream"}/${track.youtube_id}?${query.toString()}`;
             };
 
-            media_blob = await fetchMediaBlobWithRetry({
-              buildEndpoint,
-              shouldContinue: () => Boolean(authStore.getToken),
-              onRetry: () => {
-                this.active_downloads[track.local_id] = 0;
+            await radioRepository.upsertMediaDownload({
+              key: downloadKey,
+              local_id: track.local_id,
+              youtube_id: track.youtube_id || null,
+              media,
+              video_quality: video_quality_number,
+              status: "downloading",
+              bytes_received: existingRecord?.bytes_received || 0,
+              chunk_count: existingRecord?.chunk_count || 0,
+              progress: initialProgress,
+              estimated_total: existingRecord?.estimated_total || estimatedTotal,
+              content_type: existingRecord?.content_type || (media === "video" ? "video/mp4" : "audio/mpeg"),
+              started_at: existingRecord?.started_at || new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+              track: {
+                local_id: track.local_id,
+                id: track.id ?? null,
+                youtube_id: track.youtube_id ?? null,
+                title: track.title || "",
+                channel: track.channel || "",
+                duration_seconds: track.duration_seconds || 0,
+                source: track.source || "youtube",
+                storage_key: track.storage_key || null,
               },
-              request: (endpoint) => {
-                this.active_downloads[track.local_id] = 0;
-                return api.get(endpoint, {
-                  responseType: "blob",
-                  timeout: 0,
-                  headers: {
-                    "Cache-Control": "no-cache",
-                    Authorization: `Bearer ${authStore.getToken}`,
-                  },
-                  onDownloadProgress: (progressEvent) => {
-                    const total = progressEvent.total || estimatedTotal;
-                    const current = progressEvent.loaded;
+            });
 
-                    if (total > 0) {
-                      let percent = Math.floor((current / total) * 100);
-
-                      if (percent >= 100) percent = 99;
-
-                      this.active_downloads[track.local_id] = percent;
-                    }
-                  },
-                });
+            media_blob = await downloadMediaProgressively({
+              key: downloadKey,
+              buildEndpoint,
+              getHeaders: () => ({
+                "Cache-Control": "no-cache",
+                Authorization: `Bearer ${authStore.getToken}`,
+              }),
+              storage: {
+                loadState: (k) => radioRepository.getMediaDownload(k),
+                appendChunk: (k, seq, blob, offset, meta) => radioRepository.appendMediaDownloadChunk(k, seq, blob, offset, meta),
+                resetChunks: (k, meta) => radioRepository.resetMediaDownloadChunks(k, meta),
+                assembleBlob: (k, type) => radioRepository.assembleMediaDownloadBlob(k, type),
+              },
+              media,
+              estimatedTotal,
+              signal: controller.signal,
+              shouldContinue: () => !isPageUnloading && Boolean(authStore.getToken),
+              onProgress: ({ percent }) => {
+                if (typeof percent === "number") {
+                  this.active_downloads[track.local_id] = percent;
+                }
               },
             });
           }
@@ -413,6 +509,7 @@ export const useRadioStore = defineStore("radio", {
           }
         }
 
+        await radioRepository.clearMediaDownload(downloadKey).catch(() => {});
         this.active_downloads[track.local_id] = 100;
 
         if (track.source !== "upload") this.queue_lyrics_download(track);
@@ -428,10 +525,18 @@ export const useRadioStore = defineStore("radio", {
           });
         }, 500);
       } catch (error) {
+        if (isPageUnloading) {
+          return;
+        }
         console.error(`[RadioStore] Erro download:`, error);
+        await radioRepository.clearMediaDownload(downloadKey).catch(() => {});
         track.is_offline = false;
         delete this.active_downloads[track.local_id];
         delete this.active_download_types[track.local_id];
+      } finally {
+        if (runningDownloads.get(downloadKey) === controller) {
+          runningDownloads.delete(downloadKey);
+        }
       }
     },
 

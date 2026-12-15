@@ -161,6 +161,67 @@ export const radioRepository = {
     return record ? record.video_blob : null;
   },
 
+  async getPendingMediaDownloads() {
+    if (!db.media_downloads) return [];
+    return await db.media_downloads.where('status').equals('downloading').sortBy('started_at');
+  },
+
+  async getMediaDownload(key) {
+    if (!db.media_downloads || !key) return null;
+    return await db.media_downloads.get(key);
+  },
+
+  async upsertMediaDownload(record) {
+    if (!db.media_downloads || !record?.key) return null;
+    return await db.media_downloads.put(record);
+  },
+
+  async appendMediaDownloadChunk(key, seq, blob, offset, metaPatch = {}) {
+    if (!db.media_downloads || !db.media_download_chunks) return;
+    await db.transaction('rw', db.media_downloads, db.media_download_chunks, async () => {
+      await db.media_download_chunks.put({
+        key,
+        seq,
+        data: blob,
+        size: blob.size,
+        offset,
+      });
+      await db.media_downloads.update(key, {
+        ...metaPatch,
+        updated_at: new Date().toISOString(),
+      });
+    });
+  },
+
+  async resetMediaDownloadChunks(key, metaPatch = {}) {
+    if (!db.media_downloads || !db.media_download_chunks) return;
+    await db.transaction('rw', db.media_downloads, db.media_download_chunks, async () => {
+      await db.media_download_chunks.where('key').equals(key).delete();
+      await db.media_downloads.update(key, {
+        bytes_received: 0,
+        chunk_count: 0,
+        progress: 0,
+        ...metaPatch,
+        updated_at: new Date().toISOString(),
+      });
+    });
+  },
+
+  async assembleMediaDownloadBlob(key, fallbackType = 'audio/mpeg') {
+    if (!db.media_download_chunks) return null;
+    const chunks = await db.media_download_chunks.where('key').equals(key).sortBy('seq');
+    if (!chunks.length) return null;
+    return new Blob(chunks.map((chunk) => chunk.data), { type: fallbackType });
+  },
+
+  async clearMediaDownload(key) {
+    if (!db.media_downloads || !db.media_download_chunks || !key) return;
+    await db.transaction('rw', db.media_downloads, db.media_download_chunks, async () => {
+      await db.media_downloads.delete(key);
+      await db.media_download_chunks.where('key').equals(key).delete();
+    });
+  },
+
   async getTrackBlob(trackLocalId) {
     const track = await db.tracks.get(trackLocalId);
 
@@ -386,9 +447,14 @@ export const radioRepository = {
   },
 
   async clearLocalData() {
-    await db.transaction('rw', db.playlists, db.tracks, async () => {
+    const tables = [db.playlists, db.tracks];
+    if (db.media_downloads) tables.push(db.media_downloads);
+    if (db.media_download_chunks) tables.push(db.media_download_chunks);
+    await db.transaction('rw', tables, async () => {
       await db.tracks.clear();
       await db.playlists.clear();
+      if (db.media_downloads) await db.media_downloads.clear();
+      if (db.media_download_chunks) await db.media_download_chunks.clear();
     });
   }
 };

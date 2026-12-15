@@ -376,6 +376,7 @@ export const useAuthStore = defineStore("auth", {
         this.token = token;
         markSessionRefreshed();
         this._scheduleSessionExpiry();
+        void useRadioStore().resumePendingDownloads();
 
         if (remoteUser) {
           await this._saveUserData(remoteUser);
