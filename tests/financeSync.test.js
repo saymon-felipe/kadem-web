@@ -262,6 +262,36 @@ test("Visão restaura Recentes e filtra todos os movimentos da categoria selecio
   } finally { await server.close(); }
 });
 
+test("Crédito filtra compras por categoria e cartão e restaura a lista", { timeout: 30000 }, async () => {
+  const server = await createViteServer();
+  try {
+    const { default: Credit } = await server.ssrLoadModule('/src/components/finance/nexo/NexoCreditTab.vue');
+    const purchase = { type: 'EXPENSE', payment_method: 'CREDIT_CARD' };
+    const context = {
+      selectedCategory: null, selectedCard: '', categories: [{ id: 1, name: 'Mercado' }, { id: 2, name: 'Casa' }],
+      transactions: [
+        { ...purchase, id: 1, category_id: 1, credit_card_id: 10 },
+        { ...purchase, id: 2, category_id: 2, credit_card_id: 20 },
+        { ...purchase, id: 3, category_id: 1, credit_card_id: 20 },
+        { ...purchase, id: 4, is_ignored: true },
+        { ...purchase, id: 5, status: 'CANCELED' },
+        { ...purchase, id: 6, payment_method: 'PIX' },
+        { ...purchase, id: 7, type: 'INCOME' },
+      ],
+    };
+    const ids = () => Credit.computed.filteredCreditTransactions.call(context).map((tx) => tx.id);
+    assert.deepEqual(ids(), [1, 2, 3]);
+    Credit.methods.toggleCategory.call(context, 'Mercado');
+    assert.deepEqual(ids(), [1, 3]);
+    context.selectedCard = '20';
+    assert.deepEqual(ids(), [3]);
+    Credit.methods.toggleCategory.call(context, 'Mercado');
+    assert.deepEqual(ids(), [2, 3]);
+    context.selectedCard = '';
+    assert.deepEqual(ids(), [1, 2, 3]);
+  } finally { await server.close(); }
+});
+
 test("pagamento vinculado mostra somente as compras do respectivo cartão", { timeout: 30000 }, async () => {
   const server = await createViteServer();
   try {
@@ -616,6 +646,7 @@ test('salvar categoria fecha o modal após a escrita local, sem esperar o servid
 test("tarefa enfileirada durante uma execucao da fila e processada, nao fica parada", { timeout: 30000 }, async () => {
   const server = await createViteServer();
   let db;
+  let releaseHealth;
   try {
     installMemoryStorage();
     setActivePinia(createPinia());
@@ -643,7 +674,6 @@ test("tarefa enfileirada durante uma execucao da fila e processada, nao fica par
 
     // A execucao da fila termina puxando o delta do Health. Seguramos essa chamada para
     // enfileirar a segunda meta depois da ultima leitura da fila, mas antes do fim da execucao.
-    let releaseHealth;
     const healthGate = new Promise((resolve) => (releaseHealth = resolve));
     let healthEntered;
     const healthEnteredSignal = new Promise((resolve) => (healthEntered = resolve));
@@ -656,15 +686,21 @@ test("tarefa enfileirada durante uma execucao da fila e processada, nao fica par
 
     const first = financeService.createInvestmentGoal({ name: "Meta A", horizon: "SHORT", target_amount: 100 });
     await healthEnteredSignal;
-    await financeService.createInvestmentGoal({ name: "Meta B", horizon: "LONG", target_amount: 200 });
+    const second = financeService.createInvestmentGoal({ name: "Meta B", horizon: "LONG", target_amount: 200 });
+    const deadline = Date.now() + 5000;
+    while (!(await syncQueueRepository.getPendingTasks()).some((task) => task.payload?.data?.name === "Meta B")) {
+      assert.ok(Date.now() < deadline, "a segunda meta não entrou na fila");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
     releaseHealth();
-    await first;
+    await Promise.all([first, second]);
 
     assert.deepEqual(posts.map((post) => post.body.name).sort(), ["Meta A", "Meta B"]);
     assert.equal((await syncQueueRepository.getPendingTasks()).length, 0);
     const goals = await financeRepository.getInvestmentGoals();
     assert.ok(goals.every((goal) => Number.isFinite(Number(goal.id))), "as duas metas devem ter id do servidor");
   } finally {
+    releaseHealth?.();
     db?.close();
     await server.close();
   }
