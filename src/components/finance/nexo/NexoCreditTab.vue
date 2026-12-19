@@ -19,10 +19,14 @@
     </div>
 
     <div class="credit-charts">
-      <div>
-        <label class="credit-field filter-select-field"><span>Filtrar categorias por cartão</span><SearchableDropdown v-model="selectedCard" :options="cardFilterOptions" searchable search-placeholder="Buscar cartão..." size="md" /></label>
-        <NexoCreditChart :summary="selectedSummary" :format-money="formatMoney" :selected-category="selectedCategory" @category-selected="toggleCategory" />
-      </div>
+      <NexoCreditChart :summary="selectedSummary" :format-money="formatMoney" :selected-category="selectedCategory" @category-selected="toggleCategory">
+        <template #controls>
+          <label class="credit-field filter-select-field">
+            <span>Filtrar por cartão</span>
+            <SearchableDropdown v-model="selectedCard" :options="cardFilterOptions" searchable search-placeholder="Buscar cartão..." size="md" />
+          </label>
+        </template>
+      </NexoCreditChart>
       <NexoRecentTransactions :categories="categories" :credit-cards="cards" :recent-transactions="filteredCreditTransactions" :selected-category="selectedCategory" :show-all="true" :format-money="formatMoney" :format-signed-money="formatSignedMoney" :format-short-date="formatShortDate" @clear-filter="selectedCategory = null" @view-all="$emit('view-transactions')" @toggle-ignored="$emit('toggle-ignored', $event)" @delete-transaction="$emit('delete-transaction', $event)" />
     </div>
 
@@ -439,7 +443,7 @@ small {
 }
 
 .filter-select-field {
-  margin-top: var(--space-4);
+  margin: var(--space-3) 0 var(--space-5);
 }
 .primary-switch-row {
   display: flex;

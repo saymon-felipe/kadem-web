@@ -7,7 +7,9 @@
     :format-money="formatMoney"
     :selected-category="selectedCategory"
     @category-selected="$emit('category-selected', $event)"
-  />
+  >
+    <template #controls><slot name="controls" /></template>
+  </NexoAllocationDonut>
 </template>
 <script>
 import NexoAllocationDonut from "./NexoAllocationDonut.vue";

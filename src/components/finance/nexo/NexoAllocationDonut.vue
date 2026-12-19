@@ -3,6 +3,7 @@
     <div class="panel-title">
       <h3>{{ title }}</h3>
     </div>
+    <slot name="controls" />
     <div class="allocation-body">
       <div class="donut">
         <svg v-if="totalAmount === 0" viewBox="0 0 100 100" class="donut-svg">
