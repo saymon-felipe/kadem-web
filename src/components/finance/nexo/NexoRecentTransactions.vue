@@ -16,11 +16,11 @@
           </span>
         </Transition>
       </div>
-      <button class="text-btn" @click="$emit('view-all')">Ver todos</button>
+      <button v-if="!showAll" class="text-btn" @click="$emit('view-all')">Ver todos</button>
     </div>
-    <div class="compact-list" :class="{ 'filtered-list': selectedCategory }">
+    <div class="compact-list" :class="{ 'filtered-list': selectedCategory || showAll }">
       <article
-        v-for="transaction in selectedCategory ? recentTransactions : recentTransactions.slice(0, 8)"
+        v-for="transaction in selectedCategory || showAll ? recentTransactions : recentTransactions.slice(0, 8)"
         :key="transaction.local_id || transaction.id"
         class="movement-entry"
       >
@@ -97,6 +97,7 @@ export default {
   components: { NexoPaymentBadges },
   emits: ['view-all', 'clear-filter', 'toggle-ignored', 'delete-transaction', 'select-payment-card'],
   props: {
+    showAll: Boolean,
     creditCards: { type: Array, default: () => [] },
     savingPaymentCardIds: { type: Array, default: () => [] },
     paymentCardError: { type: String, default: '' },

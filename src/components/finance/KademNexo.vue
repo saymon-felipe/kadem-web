@@ -105,12 +105,17 @@
           <template v-else-if="tab.id === 'credit'">
             <NexoCreditTab
               :cards="creditCards"
+              :transactions="transactions"
+              :format-signed-money="signedMoney"
               :summary="credit"
               :review-items="paymentReviewItems"
               :categories="categories"
               :format-money="money"
               :format-short-date="shortDate"
               :can-use-ai="canUseAi"
+              @view-transactions="setActiveTab('transactions')"
+              @toggle-ignored="toggleIgnored"
+              @delete-transaction="requestDeleteTransaction"
               @changed="refreshCredit"
               @edit-transaction="openTransactionForm"
             />

@@ -19,35 +19,11 @@
     </div>
 
     <div class="credit-charts">
-      <NexoCreditChart :summary="selectedSummary" :format-money="formatMoney" />
-      <section class="credit-panel">
-        <div class="panel-title">
-          <div>
-            <h3>Gastos por cartão</h3>
-            <p class="panel-subtitle">Compare a participação de cada cartão nas compras do mês.</p>
-          </div>
-        </div>
-        <label class="credit-field filter-select-field">
-          <span>Filtrar categorias por cartão</span>
-          <SearchableDropdown v-model="selectedCard" :options="cardFilterOptions" searchable search-placeholder="Buscar cartão..." size="md" />
-        </label>
-        <div v-if="summary.by_card?.length" class="card-spending-list">
-          <div v-for="row in summary.by_card || []" :key="row.credit_card_id || 'none'" class="card-spending">
-            <div class="card-spending-head">
-              <span class="card-spending-name">{{ labelFor(row.credit_card_id) }}</span>
-              <strong>{{ formatMoney(row.total) }}</strong>
-            </div>
-            <div class="spending-track">
-              <span :style="{ width: `${summary.expense ? Math.min(100, (100 * row.total) / summary.expense) : 0}%` }" />
-            </div>
-            <div class="card-spending-foot">
-              <small>{{ row.count }} {{ row.count === 1 ? "compra" : "compras" }}</small>
-              <small v-if="summary.expense">{{ Math.round((100 * row.total) / summary.expense) }}% do crédito</small>
-            </div>
-          </div>
-        </div>
-        <p v-else class="empty-line">Sem compras no crédito neste mês.</p>
-      </section>
+      <div>
+        <label class="credit-field filter-select-field"><span>Filtrar categorias por cartão</span><SearchableDropdown v-model="selectedCard" :options="cardFilterOptions" searchable search-placeholder="Buscar cartão..." size="md" /></label>
+        <NexoCreditChart :summary="selectedSummary" :format-money="formatMoney" :selected-category="selectedCategory" @category-selected="toggleCategory" />
+      </div>
+      <NexoRecentTransactions :categories="categories" :credit-cards="cards" :recent-transactions="filteredCreditTransactions" :selected-category="selectedCategory" :show-all="true" :format-money="formatMoney" :format-signed-money="formatSignedMoney" :format-short-date="formatShortDate" @clear-filter="selectedCategory = null" @view-all="$emit('view-transactions')" @toggle-ignored="$emit('toggle-ignored', $event)" @delete-transaction="$emit('delete-transaction', $event)" />
     </div>
 
     <section class="credit-panel">
@@ -238,10 +214,13 @@ import SearchableDropdown from "@/components/ui/SearchableDropdown.vue";
 import { financeService } from "@/services/financeService";
 import { cardLabel, paymentMethodLabel } from "@/utils/financeCredit";
 import NexoCreditChart from "./NexoCreditChart.vue";
+import NexoRecentTransactions from "./NexoRecentTransactions.vue";
 export default {
-  components: { BaseModal, FormSwitch, SearchableDropdown, NexoCreditChart },
-  emits: ["changed", "edit-transaction"],
+  components: { BaseModal, FormSwitch, SearchableDropdown, NexoCreditChart, NexoRecentTransactions },
+  emits: ["changed", "edit-transaction", "view-transactions", "toggle-ignored", "delete-transaction"],
   props: {
+    transactions: { type: Array, default: () => [] },
+    formatSignedMoney: { type: Function, required: true },
     cards: { type: Array, default: () => [] },
     summary: { type: Object, required: true },
     reviewItems: { type: Array, default: () => [] },
@@ -257,9 +236,18 @@ export default {
     reviewing: false,
     error: "",
     selectedCard: "",
+    selectedCategory: null,
     brands: ["Visa", "Mastercard", "Elo", "American Express", "Hipercard", "Outra"],
   }),
   computed: {
+    filteredCreditTransactions() {
+      return this.transactions.filter((tx) => {
+        if (tx.type !== "EXPENSE" || tx.is_ignored || tx.status === "CANCELED" || tx.payment_method !== "CREDIT_CARD") return false;
+        if (this.selectedCard && String(tx.credit_card_id || "none") !== this.selectedCard) return false;
+        const category = this.categories.find((c) => String(c.id) === String(tx.category_id));
+        return !this.selectedCategory || (category?.name || tx.category_name || "Sem categoria") === this.selectedCategory;
+      });
+    },
     cardFilterOptions() {
       const options = [{ value: "", label: "Todos os cartões" }];
       for (const card of this.cards) {
@@ -280,6 +268,7 @@ export default {
     },
   },
   methods: {
+    toggleCategory(name) { this.selectedCategory = this.selectedCategory === name ? null : name; },
     paymentMethodLabel,
     labelFor(id) {
       return cardLabel(this.cards.find((c) => String(c.id) === String(id)));
