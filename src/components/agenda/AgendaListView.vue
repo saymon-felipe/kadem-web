@@ -59,6 +59,7 @@
                   <span>{{ sourceLabel(item.source) }}</span>
                 </span>
               </span>
+              <span v-if="item.event?.kind && item.event.kind !== 'appointment'" class="card-meta">{{ item.typeLabel }}</span>
               <span v-if="item.location" class="card-meta">
                 <font-awesome-icon icon="location-dot" class="meta-icon" />
                 <span>{{ item.location }}</span>

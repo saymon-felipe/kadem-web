@@ -1,5 +1,6 @@
 import { db, runDbOperation } from "@/db";
 import { captureSyncSession, assertSyncSession, normalizeSyncCursor, requireSyncArray } from "@/utils/syncState";
+import { syncQueueRepository } from "./syncQueueRepository";
 
 const now = () => new Date().toISOString();
 const active = (record) => !record.deleted_at;
@@ -7,7 +8,12 @@ const active = (record) => !record.deleted_at;
 const EVENT_FIELDS = ["title", "description", "location", "start_at", "end_at", "all_day", "timezone"];
 
 export function agendaEventData(record) {
-  return Object.fromEntries(EVENT_FIELDS.filter((field) => record[field] !== undefined).map((field) => [field, record[field]]));
+  const data = Object.fromEntries(EVENT_FIELDS.filter((field) => record[field] !== undefined).map((field) => [field, record[field]]));
+  if (record.kind && record.kind !== "appointment") {
+    data.kind = record.kind;
+    data.details = record.details;
+  }
+  return data;
 }
 
 // Tarefa de envio de um compromisso. `compact_key` junta edições seguidas do mesmo compromisso em uma só.
@@ -55,6 +61,33 @@ export const agendaRepository = {
     return runDbOperation(() => db.agenda_events.put(record), {
       userMessage: "Não foi possível salvar o compromisso neste dispositivo.",
     });
+  },
+
+  savePendingEvent(record) {
+    return runDbOperation(
+      () => db.transaction("rw", db.agenda_events, db.syncQueue, async () => {
+        const current = await findByKey(record.user_id, record.local_key);
+        const updated_at = new Date(Math.max(Date.now(), (Date.parse(current?.updated_at) || 0) + 1)).toISOString();
+        const saved = { ...current, ...record, local_id: current?.local_id, updated_at };
+        saved.local_id = await db.agenda_events.put(saved);
+        await syncQueueRepository.addSyncQueueTask(buildAgendaUpsertTask(saved));
+        return saved;
+      }),
+      { userMessage: "Não foi possível salvar o compromisso neste dispositivo." },
+    );
+  },
+
+  deletePendingEvent(userId, key) {
+    return runDbOperation(
+      () => db.transaction("rw", db.agenda_events, db.syncQueue, async () => {
+        const current = await findByKey(userId, key);
+        if (!current || current.deleted_at) return;
+        const timestamp = new Date(Math.max(Date.now(), (Date.parse(current.updated_at) || 0) + 1)).toISOString();
+        await db.agenda_events.update(current.local_id, { deleted_at: timestamp, updated_at: timestamp, pending_sync: true });
+        await syncQueueRepository.addSyncQueueTask(buildAgendaDeleteTask(current, timestamp));
+      }),
+      { userMessage: "Não foi possível excluir o compromisso neste dispositivo." },
+    );
   },
 
   markDeleted(userId, localKey, updatedAt = now()) {

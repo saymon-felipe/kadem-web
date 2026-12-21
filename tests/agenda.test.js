@@ -171,6 +171,56 @@ test("compromissos de dia inteiro usam o último dia inclusivo e guardam meia-no
   }
 });
 
+test("checklists semanais conservam cada check por data e aceitam edição e exclusão offline", async () => {
+  const server = await startServer();
+  try {
+    const { db } = await server.ssrLoadModule("/src/db.js");
+    const { useAuthStore } = await server.ssrLoadModule("/src/stores/auth.js");
+    const { useAgendaStore } = await server.ssrLoadModule("/src/stores/agenda.js");
+    const { syncService } = await server.ssrLoadModule("/src/services/syncService.js");
+    const { agendaItemsInRange, checklistCheckKey, dateFromKey } = await server.ssrLoadModule("/src/utils/agendaCalendar.js");
+    const { agendaRepository } = await server.ssrLoadModule("/src/services/localData/agendaRepository.js");
+    syncService.processSyncQueue = async () => {};
+    setActivePinia(createPinia());
+    const user = "agenda-checklist";
+    useAuthStore().user = { id: user };
+    const store = useAgendaStore();
+    const startDay = "2026-11-02";
+    const nextDay = "2026-11-04";
+    const range = () => agendaItemsInRange(store.events, dateFromKey(startDay), dateFromKey("2026-11-09"));
+    const input = {
+      kind: "checklist", title: "Rotina", start_day: startDay, timezone: "America/Sao_Paulo",
+      repeat: { frequency: "weekly", weekdays: [1, 3] },
+      tasks: [{ id: "water", title: "Regar plantas", time: "08:00", lead: 15 }],
+    };
+    const checklist = await store.createEvent(input);
+    assert.deepEqual(range().map((item) => item.occurrenceDay), [startDay, nextDay]);
+
+    const check = await store.setChecklistCheck(checklist, startDay, "water", true);
+    assert.equal(store.events.length, 1);
+    assert.ok(store.checklistChecks.has(check.local_key));
+    assert.ok(!store.checklistChecks.has(checklistCheckKey(checklist.local_key, nextDay, "water")));
+    const queued = await db.syncQueue.where("compact_key").equals(`agenda-event:${user}:${check.local_key}`).first();
+    assert.equal(queued.payload.data.details.checked, true);
+    await agendaRepository.applyServerChanges(user, [
+      { operation: "UPSERT", local_key: check.local_key, record: { ...check, details: { ...check.details, checked: false } } },
+    ], 1);
+    store.clearState();
+    await store.loadLocalEvents();
+    assert.ok(store.checklistChecks.has(check.local_key), "o delta preserva o check ainda pendente");
+
+    const edited = await store.updateEvent(checklist, { ...input, title: "Rotina da manhã" });
+    assert.equal(range()[0].title, "Rotina da manhã");
+    assert.ok(store.checklistChecks.has(check.local_key), "editar a série preserva a tarefa existente");
+    await store.setChecklistCheck(edited, startDay, "water", false);
+    assert.ok(!store.checklistChecks.has(check.local_key));
+    await store.deleteEvent(edited);
+    assert.deepEqual(range(), []);
+  } finally {
+    await server.close();
+  }
+});
+
 test("o delta remoto não sobrescreve alteração local pendente e aplica criações, edições e exclusões", async () => {
   const server = await startServer();
   try {

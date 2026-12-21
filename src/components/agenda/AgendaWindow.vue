@@ -165,12 +165,14 @@
       :from-day="modal.fromDay"
       :event="modal.event"
       :item="modal.item"
+      :checklist-checks="agenda.checklistChecks"
       :initial="modal.initial"
       :saving="saving"
       :error="modalError"
       @close="closeModal"
       @submit="saveEvent"
       @delete="removeEvent"
+      @check-task="checkTask"
       @open-health="openHealth"
       @complete-health="completeHealth"
       @select-item="(item) => openItem(item, { fromDay: true })"
@@ -208,10 +210,12 @@ import {
   SOURCE_COLORS,
   addDays,
   addMonths,
+  agendaItemsInRange,
   capitalizeFirst,
   healthItems,
   isSameDay,
   itemsForDay,
+  monthGrid,
   startOfDay,
   startOfMonth,
   weekDays,
@@ -321,8 +325,12 @@ export default {
     },
     allItems() {
       const health = this.health;
+      const days = this.view === "month" ? monthGrid(this.anchor) : weekDays(this.anchor);
+      const from = this.view === "list" ? this.today : days[0];
+      const until = this.view === "list" ? addDays(from, this.listDays) : addDays(days.at(-1), 1);
+      const day = this.modal.open && this.modal.dayDate;
       return [
-        ...this.agenda.items,
+        ...agendaItemsInRange(this.agenda.events, day && day < from ? day : from, day && day >= until ? addDays(day, 1) : until),
         ...healthItems({
           schedules: health.schedules,
           events: health.events,
@@ -531,7 +539,7 @@ export default {
         screen: "event",
         dayDate,
         event: item.kind === "health" ? null : item.event,
-        item: item.kind === "health" ? item : null,
+        item,
         initial: null,
         fromDay,
       };
@@ -590,6 +598,18 @@ export default {
         }
       } catch (error) {
         this.modalError = error.message || "Não foi possível excluir o compromisso.";
+      } finally {
+        this.saving = false;
+      }
+    },
+
+    async checkTask({ event, day, taskId, checked }) {
+      this.saving = true;
+      this.modalError = "";
+      try {
+        await this.agenda.setChecklistCheck(event, day, taskId, checked);
+      } catch (error) {
+        this.modalError = error.message || "Não foi possível atualizar a tarefa.";
       } finally {
         this.saving = false;
       }

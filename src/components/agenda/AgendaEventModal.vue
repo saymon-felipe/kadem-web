@@ -55,6 +55,10 @@
                   <span class="source-dot" aria-hidden="true"></span>
                   <span>{{ sourceLabel(item.source) }}</span>
                 </span>
+                <span v-else class="day-card-type">{{ item.typeLabel }}</span>
+              </div>
+              <div v-if="item.event?.kind === 'checklist'" class="day-card-meta">
+                {{ checklistCount(item) }}/{{ item.event.details.tasks.length }} concluídas
               </div>
               <div v-if="item.location" class="day-card-meta">
                 <font-awesome-icon icon="location-dot" class="meta-icon" />
@@ -123,7 +127,40 @@
       </footer>
     </div>
 
-    <!-- TELA 2B: FORMULÁRIO DE COMPROMISSO (NOVO OU EDIÇÃO) -->
+    <div v-else-if="showChecklist" class="nexo-modal-form">
+      <div class="checklist-summary">
+        <span>{{ checklistDayLabel }}</span>
+        <strong>{{ checklistCount(effectiveItem) }}/{{ effectiveEvent.details.tasks.length }} concluídas</strong>
+        <progress :value="checklistCount(effectiveItem)" :max="effectiveEvent.details.tasks.length" aria-label="Tarefas concluídas"></progress>
+      </div>
+      <ul class="checklist-run">
+        <li v-for="task in effectiveEvent.details.tasks" :key="task.id">
+          <label :class="{ 'is-checked': isTaskChecked(effectiveItem, task.id) }">
+            <input
+              type="checkbox"
+              :checked="isTaskChecked(effectiveItem, task.id)"
+              :disabled="saving"
+              @click.prevent="checkTask(task.id)"
+            />
+            <span>{{ task.title }}</span>
+            <time v-if="task.time" :datetime="task.time">{{ task.time }}</time>
+          </label>
+        </li>
+      </ul>
+      <p v-if="effectiveEvent.description" class="notes-text">{{ effectiveEvent.description }}</p>
+      <div v-if="error" class="nexo-banner error" role="alert">{{ error }}</div>
+      <footer class="modal-actions-bar">
+        <button type="button" class="danger-btn" :disabled="saving" @click="askDelete">
+          <font-awesome-icon icon="trash" />
+          {{ confirmingDelete ? "Confirmar exclusão" : effectiveEvent.details.repeat ? "Excluir checklist recorrente" : "Excluir checklist" }}
+        </button>
+        <span class="actions-spacer"></span>
+        <button type="button" class="secondary-btn" :disabled="saving" @click="editChecklist">
+          {{ effectiveEvent.details.repeat ? "Editar checklist recorrente" : "Editar checklist" }}
+        </button>
+      </footer>
+    </div>
+
     <form v-else class="nexo-modal-form" @submit.prevent="submit">
       <p v-if="effectiveEvent" class="origin-note">
         <font-awesome-icon icon="circle-info" class="origin-icon" />
@@ -131,7 +168,13 @@
       </p>
 
       <div class="form-field">
-        <label for="agenda-title">Título do compromisso</label>
+        <label for="agenda-kind">Tipo</label>
+        <select id="agenda-kind" v-model="form.kind" class="nexo-control" :disabled="Boolean(effectiveEvent)" @change="changeKind">
+          <option v-for="(label, kind) in AGENDA_TYPES" :key="kind" :value="kind">{{ label }}</option>
+        </select>
+      </div>
+      <div class="form-field">
+        <label for="agenda-title">Título</label>
         <input
           id="agenda-title"
           ref="titleInput"
@@ -144,7 +187,7 @@
         />
       </div>
 
-      <div class="switch-row-card">
+      <div v-if="usesDuration" class="switch-row-card">
         <div class="switch-row-info">
           <strong>Dia inteiro</strong>
           <small>Sem horário específico de início ou fim.</small>
@@ -152,7 +195,23 @@
         <FormSwitch :model-value="form.all_day" @update:model-value="toggleAllDay" />
       </div>
 
-      <div v-if="form.all_day" class="form-grid">
+      <div v-if="isChecklist" class="form-field">
+        <label for="agenda-checklist-day">{{ form.repeat.frequency ? "Data inicial" : "Data da checklist" }}</label>
+        <input id="agenda-checklist-day" v-model="form.start_day" type="date" class="nexo-control" required />
+      </div>
+      <div v-else-if="form.kind === 'reminder'" class="form-grid">
+        <div class="form-field">
+          <label for="agenda-reminder-at">Data e hora</label>
+          <input id="agenda-reminder-at" v-model="form.start_at" type="datetime-local" class="nexo-control" required />
+        </div>
+        <div class="form-field">
+          <label for="agenda-reminder-lead">Avisar</label>
+          <select id="agenda-reminder-lead" v-model="form.lead" class="nexo-control">
+            <option v-for="minutes in AGENDA_LEADS" :key="minutes" :value="minutes">{{ agendaLeadLabel(minutes) }}</option>
+          </select>
+        </div>
+      </div>
+      <div v-else-if="form.all_day" class="form-grid">
         <div class="form-field">
           <label for="agenda-start-day">Data inicial</label>
           <input id="agenda-start-day" v-model="form.start_day" type="date" class="nexo-control" required />
@@ -173,7 +232,24 @@
         </div>
       </div>
 
-      <div class="form-field">
+      <AgendaRepeatFields
+        v-if="isChecklist || form.kind === 'recurring'"
+        v-model="form.repeat"
+        :checklist="isChecklist"
+        :start-day="isChecklist || form.all_day ? form.start_day : form.start_at.slice(0, 10)"
+      />
+      <AgendaChecklistTasks v-if="isChecklist" v-model="form.tasks" />
+      <p v-if="form.timezone !== browserZone && (isChecklist || !form.all_day)" class="origin-note">
+        Fuso dos horários: {{ form.timezone }}
+      </p>
+      <p v-if="effectiveEvent && form.repeat.frequency && (isChecklist || form.kind === 'recurring')" class="origin-note">
+        As alterações valem para toda a série.
+      </p>
+      <p v-if="['recurring', 'reminder', 'checklist'].includes(form.kind)" class="origin-note">
+        Disponível na Agenda do Kadem.
+      </p>
+
+      <div v-if="usesDuration" class="form-field">
         <label for="agenda-location">Local (opcional)</label>
         <div class="input-with-icon">
           <font-awesome-icon icon="location-dot" class="field-icon" />
@@ -197,7 +273,7 @@
 
       <footer class="modal-actions-bar">
         <button
-          v-if="effectiveEvent"
+          v-if="effectiveEvent && !isChecklist"
           type="button"
           class="danger-btn"
           :class="{ 'confirm-active': confirmingDelete }"
@@ -205,15 +281,15 @@
           @click="askDelete"
         >
           <font-awesome-icon icon="trash" />
-          <span>{{ confirmingDelete ? "Confirmar exclusão" : "Excluir" }}</span>
+          <span>{{ confirmingDelete ? "Confirmar exclusão" : form.kind === "recurring" ? "Excluir série" : "Excluir" }}</span>
         </button>
         <span class="actions-spacer"></span>
         <button type="button" class="secondary-btn" @click="handleCancel">
-          {{ fromDay ? "Voltar" : "Cancelar" }}
+          {{ isChecklist && effectiveEvent ? "Cancelar edição" : fromDay ? "Voltar" : "Cancelar" }}
         </button>
         <button type="submit" class="primary-action-btn" :disabled="saving">
           <font-awesome-icon v-if="saving" icon="circle-notch" spin />
-          <span>{{ saving ? "Salvando…" : effectiveEvent ? "Salvar alterações" : "Criar compromisso" }}</span>
+          <span>{{ saving ? "Salvando…" : effectiveEvent ? "Salvar alterações" : isChecklist ? "Criar checklist" : "Criar" }}</span>
         </button>
       </footer>
     </form>
@@ -224,16 +300,25 @@
 import BaseModal from "@/components/BaseModal.vue";
 import FormSwitch from "@/components/FormSwitch.vue";
 import AgendaLinkChip from "./AgendaLinkChip.vue";
+import AgendaRepeatFields from "./AgendaRepeatFields.vue";
+import AgendaChecklistTasks from "./AgendaChecklistTasks.vue";
 import { linkChips, linkSegments, locationChip } from "@/utils/agendaLinks";
 import {
   SOURCE_COLORS,
   SOURCE_LABELS,
+  AGENDA_LEADS,
+  AGENDA_TYPES,
   capitalizeFirst,
   addDays,
+  agendaLeadLabel,
+  browserTimezone,
+  checklistCheckKey,
+  dateFromKey,
+  dateTimeInTimezone,
   dayKey,
-  eventSpan,
   formatItemWhen,
   formatTime,
+  newChecklistTask,
   toDateTimeLocal,
 } from "@/utils/agendaCalendar";
 import { registerNavigation } from "@/utils/modalHistory";
@@ -248,7 +333,7 @@ const HEALTH_HINTS = {
 
 export default {
   name: "AgendaEventModal",
-  components: { BaseModal, FormSwitch, AgendaLinkChip },
+  components: { BaseModal, FormSwitch, AgendaLinkChip, AgendaRepeatFields, AgendaChecklistTasks },
   props: {
     visible: { type: Boolean, default: false },
     screen: { type: String, default: "event" }, // "day" | "event"
@@ -257,17 +342,22 @@ export default {
     fromDay: { type: Boolean, default: false },
     event: { type: Object, default: null },
     item: { type: Object, default: null },
+    checklistChecks: { type: Set, default: () => new Set() },
     initial: { type: Object, default: null },
     saving: { type: Boolean, default: false },
     error: { type: String, default: "" },
   },
-  emits: ["close", "submit", "delete", "open-health", "complete-health", "select-item", "create-on-day"],
+  emits: ["close", "submit", "delete", "open-health", "complete-health", "select-item", "create-on-day", "nav-screen", "check-task"],
   data() {
     return {
       currentScreen: this.screen || "event",
       activeEvent: this.event,
       activeItem: this.item,
       activeInitial: this.initial,
+      AGENDA_TYPES,
+      AGENDA_LEADS,
+      browserZone: browserTimezone(),
+      editingChecklist: false,
       form: this.blankForm(),
       localError: "",
       confirmingDelete: false,
@@ -285,6 +375,19 @@ export default {
     isHealth() {
       return this.effectiveItem?.kind === "health";
     },
+    isChecklist() {
+      return this.form.kind === "checklist";
+    },
+    showChecklist() {
+      return this.effectiveEvent?.kind === "checklist" && this.effectiveItem?.occurrenceDay && !this.editingChecklist;
+    },
+    usesDuration() {
+      return !this.isChecklist && this.form.kind !== "reminder";
+    },
+    checklistDayLabel() {
+      return new Intl.DateTimeFormat("pt-BR", { weekday: "long", day: "numeric", month: "long" })
+        .format(dateFromKey(this.effectiveItem.occurrenceDay));
+    },
     modalTitle() {
       if (this.currentScreen === "day") {
         if (!this.dayDate) return "Compromissos do dia";
@@ -300,6 +403,8 @@ export default {
         );
       }
       if (this.isHealth) return this.effectiveItem?.title || "Compromisso";
+      if (this.showChecklist) return this.effectiveEvent.title;
+      if (this.effectiveEvent) return `Editar ${AGENDA_TYPES[this.form.kind].toLowerCase()}`;
       return this.effectiveEvent ? "Editar compromisso" : "Novo compromisso";
     },
     healthStateLabel() {
@@ -365,6 +470,27 @@ export default {
   methods: {
     sourceColor: (source) => SOURCE_COLORS[source] || SOURCE_COLORS.manual,
     sourceLabel: (source) => SOURCE_LABELS[source] || SOURCE_LABELS.manual,
+    agendaLeadLabel,
+    isTaskChecked(item, taskId) {
+      return this.checklistChecks.has(checklistCheckKey(item.event.local_key, item.occurrenceDay, taskId));
+    },
+    checklistCount(item) {
+      return item.event.details.tasks.filter((task) => this.isTaskChecked(item, task.id)).length;
+    },
+    checkTask(taskId) {
+      const item = this.effectiveItem;
+      this.$emit("check-task", {
+        event: item.event,
+        day: item.occurrenceDay,
+        taskId,
+        checked: !this.isTaskChecked(item, taskId),
+      });
+    },
+    editChecklist() {
+      this.resetDeleteConfirmation();
+      this.editingChecklist = true;
+      this.$nextTick(() => this.$refs.titleInput?.focus());
+    },
     time(date) {
       if (!date) return "";
       return formatTime(date instanceof Date ? date : new Date(date));
@@ -372,6 +498,8 @@ export default {
 
     syncForm() {
       this.localError = "";
+      this.editingChecklist = false;
+      this.resetDeleteConfirmation();
       if (this.effectiveEvent) {
         this.form = this.formFromEvent(this.effectiveEvent);
       } else {
@@ -404,7 +532,7 @@ export default {
     },
 
     switchToItem(item) {
-      this.activeItem = item.kind === "health" ? item : null;
+      this.activeItem = item;
       this.activeEvent = item.kind === "health" ? null : item.event;
       this.activeInitial = null;
       this.currentScreen = "event";
@@ -437,7 +565,9 @@ export default {
     },
 
     handleCancel() {
-      if (this.fromDay && this.currentScreen === "event") {
+      if (this.editingChecklist) {
+        this.syncForm();
+      } else if (this.fromDay && this.currentScreen === "event") {
         this.goBackToDay();
       } else {
         this.$emit("close");
@@ -461,6 +591,11 @@ export default {
         title: "",
         description: "",
         location: "",
+        kind: "appointment",
+        timezone: browserTimezone(),
+        repeat: { frequency: "", weekdays: [start.getDay()], until: "" },
+        tasks: [],
+        lead: 0,
         all_day: allDay,
         start_at: toDateTimeLocal(start),
         end_at: toDateTimeLocal(end),
@@ -482,12 +617,34 @@ export default {
     },
 
     formFromEvent(event) {
-      const span = eventSpan(event);
-      return this.buildForm(span.start, span.end, span.allDay, {
+      const timezone = event.timezone || browserTimezone();
+      const start = dateTimeInTimezone(event.start_at, timezone);
+      const end = dateTimeInTimezone(event.end_at, timezone);
+      const startDay = start.slice(0, 10);
+      const endDay = end.slice(0, 10);
+      const repeat = event.details?.repeat;
+      return {
         title: event.title,
         description: event.description || "",
         location: event.location || "",
-      });
+        kind: event.kind || "appointment",
+        timezone,
+        all_day: event.all_day,
+        start_at: start,
+        end_at: end,
+        start_day: startDay,
+        end_day: event.all_day && endDay > startDay ? dayKey(addDays(dateFromKey(endDay), -1)) : endDay,
+        repeat: { frequency: repeat?.frequency || "", weekdays: [...(repeat?.weekdays || [dateFromKey(startDay).getDay()])], until: repeat?.until || "" },
+        tasks: (event.details?.tasks || []).map((task) => ({ ...task })),
+        lead: event.details?.lead ?? 0,
+      };
+    },
+
+    changeKind() {
+      this.localError = "";
+      if (this.isChecklist && !this.form.tasks.length) this.form.tasks = [newChecklistTask()];
+      const frequency = this.form.kind === "recurring" ? "daily" : "";
+      this.form.repeat = { ...this.form.repeat, frequency };
     },
 
     toggleAllDay(value) {
@@ -518,12 +675,12 @@ export default {
         this.localError = "Informe o título do compromisso.";
         return;
       }
-      if (this.form.all_day) {
+      if (this.usesDuration && this.form.all_day) {
         if (!this.form.start_day || this.form.end_day < this.form.start_day) {
           this.localError = "O último dia deve ser igual ou posterior ao primeiro.";
           return;
         }
-      } else if (new Date(this.form.end_at) < new Date(this.form.start_at)) {
+      } else if (this.usesDuration && new Date(this.form.end_at) < new Date(this.form.start_at)) {
         this.localError = "O fim deve ser depois do início.";
         return;
       }
@@ -1050,7 +1207,8 @@ export default {
   padding-left: 36px;
 }
 
-.nexo-control {
+.nexo-control,
+.nexo-modal-form :deep(.nexo-control) {
   width: 100%;
   height: 38px;
   padding: 0 12px;
@@ -1064,10 +1222,69 @@ export default {
   box-sizing: border-box;
 }
 
-.nexo-control:focus {
+.nexo-control:focus,
+.nexo-modal-form :deep(.nexo-control:focus) {
   outline: none;
   border-color: var(--color-info);
   box-shadow: 0 0 0 3px rgba(53, 90, 253, 0.15);
+}
+
+.day-card-type {
+  color: var(--text-secondary);
+  font-size: .76rem;
+}
+
+.checklist-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem .75rem;
+  font-size: .86rem;
+}
+
+.checklist-summary progress {
+  width: 100%;
+  height: .45rem;
+  accent-color: var(--primary);
+}
+
+.checklist-run {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.checklist-run label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .75rem;
+  min-height: 44px;
+  padding: .5rem .25rem;
+  border-bottom: 1px solid var(--glass-border);
+  cursor: pointer;
+}
+
+.checklist-run input {
+  width: 1.1rem;
+  height: 1.1rem;
+  accent-color: var(--primary);
+}
+
+.checklist-run span {
+  overflow-wrap: anywhere;
+}
+
+.checklist-run .is-checked span {
+  color: var(--text-secondary);
+  text-decoration: line-through;
+}
+
+.checklist-run time {
+  color: var(--text-secondary);
+  font-size: .82rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .nexo-control.textarea {

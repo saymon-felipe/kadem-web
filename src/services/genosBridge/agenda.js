@@ -1,4 +1,4 @@
-import { addDays, dateFromKey, dayKey, healthItems, startOfDay, toAgendaItem } from "@/utils/agendaCalendar";
+import { addDays, agendaItemsInRange, dateFromKey, dayKey, healthItems, startOfDay, toAgendaItem } from "@/utils/agendaCalendar";
 import {
   BRIDGE_ERRORS,
   BridgeError,
@@ -20,6 +20,7 @@ const MAX_OVERDUE = 5;
 const text = (value, max) => String(value ?? "").trim().slice(0, max);
 
 const bad_request = (message) => new BridgeError(BRIDGE_ERRORS.BAD_REQUEST, message);
+const can_edit_event = (event) => !["checklist", "recurring"].includes(event.kind);
 
 function parse_day(value, label) {
   const parsed = parse_local_datetime(value);
@@ -38,11 +39,12 @@ export function serialize_agenda_item(item) {
     end: allDay ? dayKey(addDays(end, -1)) : format_local_datetime(end),
     location: item.location || "",
     source: item.source,
-    editable: item.kind === "event",
+    editable: item.kind === "event" && can_edit_event(item.event),
   };
   if (item.kind === "event") {
     const notes = text(item.description, 200);
     if (notes) out.notes = notes;
+    if (item.event.kind && item.event.kind !== "appointment") out.type = item.typeLabel;
   } else {
     out.state = item.state;
     out.type = item.typeLabel;
@@ -55,7 +57,7 @@ export function createAgendaOps({ agenda, health, now = () => new Date() }) {
     await Promise.all([agenda.loadLocalEvents(), health.loadLocalRecords({ force: true })]);
   }
 
-  const eventItems = () => agenda.events.map(toAgendaItem);
+  const eventItems = (from, to) => agendaItemsInRange(agenda.events, from, to);
 
   // Agendamentos do Health (pendentes, atrasados e repetições previstas) até o fim da janela; os concluídos não entram.
   function healthWindowItems(horizon) {
@@ -74,12 +76,13 @@ export function createAgendaOps({ agenda, health, now = () => new Date() }) {
   };
 
   function overlapping(items, start, end) {
-    return items.filter((item) => item.span.start < end && item.span.end > start);
+    return items.filter((item) => item.event?.kind !== "checklist" && item.span.start < end && item.span.end > start);
   }
 
   function requireEvent(key) {
     const current = agenda.events.find((event) => event.local_key === key);
     if (!current) throw new BridgeError(BRIDGE_ERRORS.NOT_FOUND, "Não encontrei esse compromisso na agenda.");
+    if (!can_edit_event(current)) throw bad_request("Abra a Agenda do Kadem para alterar esta checklist ou série.");
     return current;
   }
 
@@ -87,7 +90,8 @@ export function createAgendaOps({ agenda, health, now = () => new Date() }) {
   function findDuplicate(title, startIso, allDay) {
     const wanted = normalize_spoken(title);
     return agenda.events.find((event) =>
-      normalize_spoken(event.title) === wanted && event.all_day === allDay && new Date(event.start_at).getTime() === new Date(startIso).getTime());
+      (!event.kind || ["appointment", "event"].includes(event.kind))
+      && normalize_spoken(event.title) === wanted && event.all_day === allDay && new Date(event.start_at).getTime() === new Date(startIso).getTime());
   }
 
   return {
@@ -100,7 +104,7 @@ export function createAgendaOps({ agenda, health, now = () => new Date() }) {
       const limit = Math.min(MAX_LIST, Math.max(1, finite_number(args.limit, { min: 1 }) ?? DEFAULT_LIST));
 
       const inRange = (item) => item.span.start < to && item.span.end > from;
-      const all = [...eventItems().filter(inRange), ...healthWindowItems(to).filter(inRange)].sort(sorter);
+      const all = [...eventItems(from, to).filter(inRange), ...healthWindowItems(to).filter(inRange)].sort(sorter);
       const result = { items: all.slice(0, limit).map(serialize_agenda_item), total: all.length };
 
       // Quem consulta o dia de hoje (ou um período que o inclui) também quer saber o que ficou para trás no Health.
@@ -122,13 +126,17 @@ export function createAgendaOps({ agenda, health, now = () => new Date() }) {
       const to = args.to ? addDays(parse_day(args.to, "Data final"), 1) : addDays(today, FIND_AHEAD_DAYS);
       const limit = Math.min(10, Math.max(1, finite_number(args.limit, { min: 1 }) ?? DEFAULT_FIND));
 
-      const candidates = [...eventItems(), ...healthWindowItems(to)].filter((item) => item.span.start < to && item.span.end > from);
       const current = now();
+      const compareDate = (a, b) => (a.span.start < current) - (b.span.start < current) || a.span.start - b.span.start;
+      const nearestByEvent = new Map();
+      const inRange = (item) => item.span.start < to && item.span.end > from;
+      for (const item of eventItems(from, to).filter(inRange).sort(compareDate)) {
+        if (!nearestByEvent.has(item.event.local_key)) nearestByEvent.set(item.event.local_key, item);
+      }
+      const candidates = [...nearestByEvent.values(), ...healthWindowItems(to).filter(inRange)];
       const matches = rank_matches(candidates, query, { name: (item) => item.title, limit: 20 })
         // Entre nomes igualmente bons, o próximo compromisso vem antes do já passado.
-        .sort((a, b) => b.score - a.score
-          || (a.item.span.start < current) - (b.item.span.start < current)
-          || a.item.span.start - b.item.span.start)
+        .sort((a, b) => b.score - a.score || compareDate(a.item, b.item))
         .slice(0, limit);
       return { matches: matches.map(({ item, score }) => ({ ...serialize_agenda_item(item), score })) };
     },
@@ -162,7 +170,7 @@ export function createAgendaOps({ agenda, health, now = () => new Date() }) {
 
       const created = await agenda.createEvent(data);
       const item = toAgendaItem(created);
-      const conflicts = overlapping([...eventItems(), ...healthWindowItems(item.span.end)], item.span.start, item.span.end)
+      const conflicts = overlapping([...eventItems(item.span.start, item.span.end), ...healthWindowItems(item.span.end)], item.span.start, item.span.end)
         .filter((other) => other.key !== item.key)
         .sort(sorter);
       return { event: serialize_agenda_item(item), conflicts: conflicts.slice(0, 3).map(serialize_agenda_item) };
@@ -217,7 +225,7 @@ export function createAgendaOps({ agenda, health, now = () => new Date() }) {
 
       const updated = await agenda.updateEvent(current, data);
       const item = toAgendaItem(updated);
-      const conflicts = overlapping([...eventItems(), ...healthWindowItems(item.span.end)], item.span.start, item.span.end)
+      const conflicts = overlapping([...eventItems(item.span.start, item.span.end), ...healthWindowItems(item.span.end)], item.span.start, item.span.end)
         .filter((other) => other.key !== item.key)
         .sort(sorter);
       return { event: serialize_agenda_item(item), conflicts: conflicts.slice(0, 3).map(serialize_agenda_item) };

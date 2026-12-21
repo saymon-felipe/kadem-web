@@ -76,12 +76,68 @@ export function weekDays(anchor) {
 }
 
 // Data (AAAA-MM-DD) de um instante em um fuso: compromissos de dia inteiro pertencem ao dia do fuso em que foram criados.
-function dayKeyInTimezone(iso, timeZone) {
+export function dayKeyInTimezone(iso, timeZone) {
   try {
     return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
   } catch {
     return dayKey(new Date(iso));
   }
+}
+
+export const AGENDA_TYPES = {
+  appointment: "Agendamento",
+  recurring: "Agendamento recorrente",
+  event: "Evento",
+  reminder: "Lembrete",
+  checklist: "Checklist",
+};
+
+export const AGENDA_LEADS = [0, 5, 10, 15, 30, 60, 120, 1440];
+
+export function agendaLeadLabel(minutes) {
+  if (minutes === 0) return "No horário";
+  if (minutes === 1440) return "1 dia antes";
+  return minutes >= 60 ? `${minutes / 60} h antes` : `${minutes} min antes`;
+}
+
+export const newChecklistTask = () => ({
+  id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  title: "",
+  time: "",
+  lead: "",
+});
+
+export const checklistCheckKey = (key, day, task) => `agenda-check:${key}:${day}:${task}`;
+
+const DAY_MS = 86400000;
+const dayStamp = (key) => Date.parse(key + "T00:00:00Z");
+const stampKey = (stamp) => new Date(stamp).toISOString().slice(0, 10);
+const zonedFormatters = new Map();
+
+export function dateTimeInTimezone(value, timeZone) {
+  if (!zonedFormatters.has(timeZone)) {
+    zonedFormatters.set(timeZone, new Intl.DateTimeFormat("en-CA", {
+      timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }));
+  }
+  const parts = Object.fromEntries(zonedFormatters.get(timeZone).formatToParts(new Date(value)).map(({type, value}) => [type, value]));
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+}
+
+export function instantInTimezone(value, timeZone) {
+  const wall = Date.parse(value + "Z");
+  if (!Number.isFinite(wall)) return new Date(NaN);
+  const offsetAt = (time) => Date.parse(dateTimeInTimezone(time, timeZone) + "Z") - time;
+  const first = offsetAt(wall);
+  return new Date(wall - offsetAt(wall - first));
+}
+
+export function agendaOccursOn(first, day, repeat) {
+  if (day < first || (repeat?.until && day > repeat.until)) return false;
+  if (!repeat) return day === first;
+  if (repeat.frequency === "daily") return true;
+  if (repeat.frequency === "monthly") return day.slice(-2) === first.slice(-2);
+  return repeat.weekdays.includes(new Date(dayStamp(day)).getUTCDay());
 }
 
 // Intervalo [início, fim) de um compromisso no relógio local do navegador.
@@ -112,11 +168,47 @@ export function toAgendaItem(event) {
     kind: "event",
     source: event.source || "manual",
     title: event.title,
+    typeLabel: AGENDA_TYPES[event.kind] || AGENDA_TYPES.appointment,
     location: event.location || "",
     description: event.description || "",
     span: eventSpan(event),
     event,
   };
+}
+
+export function agendaItemsInRange(events, from, until) {
+  return events.flatMap((event) => {
+    if (event.kind === "checklist_check") return [];
+    const base = toAgendaItem(event);
+    const repeat = event.details?.repeat;
+    const zone = event.timezone || browserTimezone();
+    if (!repeat) {
+      return [{
+        ...base,
+        ...(event.kind === "checklist" ? { occurrenceDay: dayKeyInTimezone(event.start_at, zone) } : {}),
+      }];
+    }
+    const localStart = dateTimeInTimezone(event.start_at, zone);
+    const localEnd = dateTimeInTimezone(event.end_at, zone);
+    const firstDay = localStart.slice(0, 10);
+    const duration = Math.max(0, dayStamp(localEnd.slice(0, 10)) - dayStamp(firstDay));
+    const first = Math.max(dayStamp(firstDay), dayStamp(dayKey(from)) - duration - DAY_MS);
+    const last = dayStamp(dayKey(until)) + DAY_MS;
+    const result = [];
+    for (let stamp = first; stamp < last; stamp += DAY_MS) {
+      const day = stampKey(stamp);
+      if (!agendaOccursOn(firstDay, day, repeat)) continue;
+      const endDay = stampKey(stamp + duration);
+      const span = eventSpan({
+        ...event,
+        start_at: instantInTimezone(day + localStart.slice(10), zone),
+        end_at: instantInTimezone(endDay + localEnd.slice(10), zone),
+      });
+      if (span.start >= until || span.end <= from) continue;
+      result.push({ ...base, key: `${base.key}:${day}`, occurrenceDay: day, span });
+    }
+    return result;
+  });
 }
 
 export function itemsForDay(items, day) {

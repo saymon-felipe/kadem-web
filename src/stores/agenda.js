@@ -2,15 +2,43 @@ import { computed, ref } from "vue";
 import { defineStore } from "pinia";
 import { useAuthStore } from "@/stores/auth";
 import { api } from "@/plugins/api";
-import { agendaRepository, buildAgendaDeleteTask, buildAgendaUpsertTask } from "@/services/localData/agendaRepository";
-import { syncQueueRepository } from "@/services/localData/syncQueueRepository";
+import { agendaRepository } from "@/services/localData/agendaRepository";
 import { syncService } from "@/services/syncService";
-import { addDays, browserTimezone, dateFromKey, toAgendaItem } from "@/utils/agendaCalendar";
+import {
+  AGENDA_LEADS, AGENDA_TYPES, agendaOccursOn, browserTimezone, checklistCheckKey,
+  dayKeyInTimezone, instantInTimezone, toAgendaItem,
+} from "@/utils/agendaCalendar";
 import { captureSyncSession, assertSyncSession } from "@/utils/syncState";
 
 const now = () => new Date().toISOString();
 const localKey = () => "agenda-" + (crypto.randomUUID?.() || Date.now() + "-" + Math.random());
 const MAX_DURATION_MS = 366 * 24 * 60 * 60 * 1000;
+
+function normalizeRepeat(repeat, firstDay, fallback = null) {
+  const frequency = repeat?.frequency || fallback;
+  if (!frequency) return null;
+  const weekdays = [...new Set(repeat?.weekdays || [])];
+  if (frequency === "weekly" && !weekdays.length) throw new Error("Escolha os dias da semana.");
+  const until = repeat?.until || null;
+  if (until && until < firstDay) throw new Error("A repetição deve terminar na data inicial ou depois.");
+  return { frequency, ...(frequency === "weekly" ? { weekdays } : {}), until };
+}
+
+function normalizeChecklist(data, firstDay) {
+  const tasks = data.tasks || [];
+  if (!tasks.length || tasks.length > 50) throw new Error("Adicione de 1 a 50 tarefas à checklist.");
+  return {
+    repeat: normalizeRepeat(data.repeat, firstDay),
+    tasks: tasks.map((task) => {
+      const title = task.title.trim();
+      const time = task.time || null;
+      const lead = task.lead === "" || task.lead == null ? null : Number(task.lead);
+      if (!title) throw new Error("Dê um nome a cada tarefa.");
+      if (lead != null && (!time || !AGENDA_LEADS.includes(lead))) throw new Error(`Informe o horário para lembrar de “${title}”.`);
+      return { id: task.id, title, time, lead };
+    }),
+  };
+}
 
 // O formulário trabalha com datas/horas locais; o armazenamento e a API usam instantes ISO.
 // Compromissos de dia inteiro chegam como `start_day`/`end_day` (AAAA-MM-DD, fim inclusivo).
@@ -21,18 +49,30 @@ function normalizeInput(data) {
 
   let start;
   let end;
-  const allDay = Boolean(data.all_day);
+  const kind = Object.hasOwn(AGENDA_TYPES, data.kind) ? data.kind : "appointment";
+  const zone = data.timezone || browserTimezone();
+  const allDay = kind === "checklist" || (kind !== "reminder" && Boolean(data.all_day));
   if (allDay) {
-    start = dateFromKey(data.start_day);
-    end = addDays(dateFromKey(data.end_day || data.start_day), 1);
+    const lastDay = kind === "checklist" ? data.start_day : data.end_day || data.start_day;
+    const afterEnd = new Date(Date.parse(lastDay + "T00:00:00Z") + 86400000);
+    start = instantInTimezone(data.start_day + "T00:00", zone);
+    end = Number.isFinite(afterEnd.getTime()) ? instantInTimezone(afterEnd.toISOString().slice(0, 10) + "T00:00", zone) : afterEnd;
   } else {
-    start = new Date(data.start_at);
-    end = new Date(data.end_at || data.start_at);
+    const instant = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)
+      ? instantInTimezone(value, zone)
+      : new Date(value);
+    start = instant(data.start_at);
+    end = kind === "reminder" ? start : instant(data.end_at || data.start_at);
   }
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) throw new Error("Informe uma data e hora válidas.");
   if (end < start) throw new Error("O fim do compromisso deve ser depois do início.");
   if (end - start > MAX_DURATION_MS) throw new Error("O compromisso pode durar no máximo um ano.");
 
+  const firstDay = dayKeyInTimezone(start, zone);
+  let details = {};
+  if (kind === "checklist") details = normalizeChecklist(data, firstDay);
+  if (kind === "recurring") details = { repeat: normalizeRepeat(data.repeat, firstDay, "daily") };
+  if (kind === "reminder") details = { lead: Number(data.lead || 0) };
   return {
     title,
     description: String(data.description || "").trim().slice(0, 4000),
@@ -40,7 +80,9 @@ function normalizeInput(data) {
     start_at: start.toISOString(),
     end_at: end.toISOString(),
     all_day: allDay,
-    timezone: browserTimezone(),
+    timezone: zone,
+    kind,
+    details,
   };
 }
 
@@ -63,8 +105,11 @@ export const useAgendaStore = defineStore("agenda", () => {
 
   // Os compromissos com origem "health" existem só para levar os agendamentos do Health ao Google (o servidor os
   // mantém); aqui o Health é exibido pela projeção em `healthItems`, que mostra também atrasados, feitos e repetições.
-  const events = computed(() => records.value.filter((record) => !record.deleted_at && record.source !== "health"));
+  const events = computed(() => records.value.filter((record) => !record.deleted_at && record.source !== "health" && record.kind !== "checklist_check"));
   const items = computed(() => events.value.map(toAgendaItem));
+  const checklistChecks = computed(() => new Set(records.value
+    .filter((record) => !record.deleted_at && record.kind === "checklist_check" && record.details.checked)
+    .map((record) => record.local_key)));
 
   function currentUserId() {
     const authStore = useAuthStore();
@@ -72,16 +117,18 @@ export const useAgendaStore = defineStore("agenda", () => {
     return String(authStore.user.id);
   }
 
-  async function persist(record) {
-    const raw = { ...record, user_id: currentUserId(), pending_sync: true, deleted_at: null, updated_at: now() };
+  async function persist(record, { background = false } = {}) {
+    const session = captureSyncSession();
+    const raw = { ...record, user_id: currentUserId(), pending_sync: true, deleted_at: null };
     const saved = JSON.parse(JSON.stringify(raw));
-    const localId = await agendaRepository.saveEvent(saved);
-    const normalized = { ...saved, local_id: localId };
+    const normalized = await agendaRepository.savePendingEvent(saved);
+    assertSyncSession(session);
     const index = records.value.findIndex((item) => item.local_key === normalized.local_key);
     if (index === -1) records.value.push(normalized);
     else records.value.splice(index, 1, normalized);
-    await syncQueueRepository.addSyncQueueTask(buildAgendaUpsertTask(normalized));
-    await syncService.processSyncQueue();
+    const sync = syncService.processSyncQueue();
+    if (background) sync.catch(() => {});
+    else await sync;
     return normalized;
   }
 
@@ -126,18 +173,48 @@ export const useAgendaStore = defineStore("agenda", () => {
   async function updateEvent(event, data) {
     const current = records.value.find((record) => record.local_key === event?.local_key);
     if (!current) throw new Error("Este compromisso não existe mais.");
-    return persist({ ...current, ...normalizeInput(data) });
+    const kind = current.kind || "appointment";
+    const input = {
+      repeat: current.details?.repeat,
+      tasks: current.details?.tasks,
+      lead: current.details?.lead,
+      ...data,
+      kind,
+    };
+    return persist({ ...current, ...normalizeInput(input) });
+  }
+
+  async function setChecklistCheck(event, day, taskId, checked) {
+    const checklist = events.value.find((record) => record.local_key === event?.local_key);
+    if (checklist?.kind !== "checklist" || !checklist.details.tasks.some((task) => task.id === taskId)
+      || !agendaOccursOn(dayKeyInTimezone(checklist.start_at, checklist.timezone), day, checklist.details.repeat)) {
+      throw new Error("Esta tarefa não está disponível na checklist deste dia.");
+    }
+    const key = checklistCheckKey(checklist.local_key, day, taskId);
+    const current = records.value.find((record) => record.local_key === key);
+    const date = day + "T00:00:00.000Z";
+    return persist({
+      ...current,
+      local_key: key,
+      source: "manual",
+      kind: "checklist_check",
+      title: checklist.title,
+      start_at: date,
+      end_at: date,
+      all_day: false,
+      timezone: "UTC",
+      created_at: current?.created_at || now(),
+      details: { checklist_key: checklist.local_key, day, task_id: taskId, checked },
+    }, { background: true });
   }
 
   async function deleteEvent(event) {
     const current = records.value.find((record) => record.local_key === event?.local_key);
     if (!current) return;
-    const deletedAt = now();
-    const userId = currentUserId();
-    const marked = await agendaRepository.markDeleted(userId, current.local_key, deletedAt);
+    const session = captureSyncSession();
+    await agendaRepository.deletePendingEvent(currentUserId(), current.local_key);
+    assertSyncSession(session);
     records.value = records.value.filter((record) => record.local_key !== current.local_key);
-    if (!marked) return;
-    await syncQueueRepository.addSyncQueueTask(buildAgendaDeleteTask({ ...current, user_id: userId }, deletedAt));
     await syncService.processSyncQueue();
   }
 
@@ -191,6 +268,8 @@ export const useAgendaStore = defineStore("agenda", () => {
     records,
     events,
     items,
+    checklistChecks,
+    setChecklistCheck,
     isLoading,
     error,
     googleStatus,
