@@ -125,7 +125,11 @@
                     animation="220"
                   >
                     <template #item="{ element: track, index }">
-                      <div class="queue-row" @click="player.play_from_queue(index)">
+                      <div
+                        class="queue-row"
+                        :class="{ 'is-suggested': track.is_suggested }"
+                        @click="player.play_from_queue(index)"
+                      >
                         <span class="drag-handle" title="Arrastar para reordenar" @click.stop>
                           <font-awesome-icon :icon="faGripLines" />
                         </span>
@@ -140,10 +144,11 @@
                             <strong>{{ decode_html_entities(track.title) || 'Sem título' }}</strong>
                             <span
                               v-if="track.is_suggested"
-                              class="queue-suggested-dot"
+                              class="queue-suggested-label"
                               title="Sugestão da Rádio / Músicas Semelhantes"
                             >
                               <font-awesome-icon :icon="faWandMagicSparkles" />
+                              Sugestão
                             </span>
                           </div>
                           <small>{{ decode_html_entities(track.artist || track.channel) || 'Artista desconhecido' }}</small>
@@ -796,11 +801,13 @@ function emitCreator(track) {
   min-width: 0;
 }
 
-.queue-suggested-dot {
+.queue-suggested-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--ai-accent, var(--blue));
   font-size: 0.68rem;
   flex-shrink: 0;
-  opacity: 0.9;
 }
 
 .now-card-sub,
@@ -904,6 +911,15 @@ function emitCreator(track) {
 
 .queue-row:hover {
   background: var(--surface-2);
+}
+
+.queue-row.is-suggested {
+  background: color-mix(in srgb, var(--ai-accent, var(--blue)) 7%, transparent);
+  box-shadow: inset 2px 0 0 var(--ai-accent, var(--blue));
+}
+
+.queue-row.is-suggested:hover {
+  background: color-mix(in srgb, var(--ai-accent, var(--blue)) 13%, transparent);
 }
 
 .queue-row:active {

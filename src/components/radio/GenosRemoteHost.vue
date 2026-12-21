@@ -215,16 +215,21 @@ export default {
     async run(command) {
       if (this.running) return;
       this.running = true;
-      this.channel?.postMessage({ type: "took-over", page_id: this.page_id });
+      if (command.kind !== "similar") this.channel?.postMessage({ type: "took-over", page_id: this.page_id });
       try {
         record_player_event("genos:command", { kind: command.kind });
         const result = await genosRemote.run(command);
         record_player_event("genos:result", { ok: result.ok, reason: result.reason || "" });
+        const message = result.ok ? result.message || (result.title ? `Genos: tocando ${result.title}.` : "Genos: tocando.")
+          : genos_failure_message(result.reason, result.name || command.name);
+        if (command.kind === "similar") {
+          await reply_to_genos(command, { ok: result.ok, code: result.reason || "", message, data: { message } });
+        }
         if (result.ok) {
-          this.toast(result.title ? `Genos: tocando ${result.title}.` : "Genos: tocando.", "success");
+          this.toast(message, "success");
         } else {
           if (result.reason === "needs_tap") usePlayerStore().genos_tap_prompt = true;
-          this.toast(genos_failure_message(result.reason, result.name || command.name), "error");
+          this.toast(message, "error");
         }
       } finally {
         this.running = false;

@@ -36,6 +36,16 @@ test("recusa comando sem chave forte, sem alvo ou de outra ação", () => {
   assert.equal(parse_genos_command({ genos: "play", playlist: "x".repeat(500), key: KEY }).name.length, 120);
 });
 
+test("Genos distingue semelhantes na fila atual de começar uma playlist com semelhantes", () => {
+  const command = { genos: "play", similar: "1", key: KEY, nonce: "test" };
+  assert.equal(parse_genos_command(command).kind, "similar");
+  const playlist = parse_genos_command({ ...command, playlist: "Foco", shuffle: "1" });
+  assert.equal(playlist.kind, "playlist");
+  assert.equal(playlist.similar, true);
+  assert.equal(playlist.shuffle, true);
+  assert.deepEqual(strip_genos_query(command), {});
+});
+
 test("detecta e remove os parâmetros do Genos sem perder os outros", () => {
   assert.equal(has_genos_query({ genos: "play" }), true);
   assert.equal(has_genos_query({ source: "site_landing" }), false);

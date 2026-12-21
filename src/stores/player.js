@@ -820,15 +820,13 @@ export const usePlayerStore = defineStore("player", {
 
     async play_playlist_context(playlist, tracks, start_track = null) {
       this.current_playlist = playlist;
-      let new_queue = [...tracks];
+      const radio = useRadioStore();
+      const online = useUtilsStore().connection.connected;
+      let new_queue = radio.playlistWithSimilar(playlist?.local_id, tracks)
+        .filter((track) => online || !track.is_suggested || radio.hasTrackAudio(track));
       this.played_history = [];
 
-      if (this.is_shuffle) {
-        for (let i = new_queue.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [new_queue[i], new_queue[j]] = [new_queue[j], new_queue[i]];
-        }
-      }
+      if (this.is_shuffle) new_queue = this._shuffle_tracks(new_queue);
 
       if (start_track) {
         new_queue = new_queue.filter((t) => t.youtube_id !== start_track.youtube_id);
@@ -839,7 +837,7 @@ export const usePlayerStore = defineStore("player", {
 
       if (this.queue.length > 0) {
         const first_track = this.queue.shift();
-        await this.play_track(first_track, playlist);
+        await this.play_track(first_track, playlist, { preserve_queue: true });
       }
       this.syncState();
     },
@@ -854,7 +852,7 @@ export const usePlayerStore = defineStore("player", {
 
       if (this.current_music) this.played_history.push(this.current_music);
       const [target_track] = this.queue.splice(index, 1);
-      await this.play_track(target_track, this.current_playlist);
+      await this.play_track(target_track, this.current_playlist, { preserve_queue: true });
       this.syncState();
     },
 
@@ -880,7 +878,7 @@ export const usePlayerStore = defineStore("player", {
       return shuffled_tracks;
     },
 
-    async play_track(track, playlist = null, { force_restart = false, preserve_radio_seed = false } = {}) {
+    async play_track(track, playlist = null, { force_restart = false, preserve_radio_seed = false, preserve_queue = false } = {}) {
       this.local_play_epoch += 1;
       this.youtube_failure = null;
       this.pending_youtube_restore = null;
@@ -909,11 +907,14 @@ export const usePlayerStore = defineStore("player", {
         const current_pl_id = this.current_playlist?.local_id;
         const new_pl_id = playlist.local_id;
 
-        if (current_pl_id !== new_pl_id || this.queue.length === 0) {
+        if (!preserve_queue && (current_pl_id !== new_pl_id || this.queue.length === 0)) {
           this.current_playlist = playlist;
           if (!playlist.is_liked_playlist && playlist.local_id !== "liked") {
             const tracks = await radioRepository.getLocalTracks(playlist.local_id);
-            if (tracks && tracks.length > 0) this.queue = tracks;
+            if (tracks?.length) {
+              const playlist_tracks = useRadioStore().playlistWithSimilar(new_pl_id, tracks);
+              this.queue = this.is_shuffle ? this._shuffle_tracks(playlist_tracks) : playlist_tracks;
+            }
           }
         } else {
           this.current_playlist = playlist;
@@ -1500,8 +1501,11 @@ export const usePlayerStore = defineStore("player", {
       const playlist_id = this.current_playlist?.local_id;
       if (!playlist_id) return { force_restart: false };
 
-      const playlist_tracks = await radioRepository.getLocalTracks(playlist_id);
-      if (!playlist_tracks?.length) return { force_restart: false };
+      const tracks = await radioRepository.getLocalTracks(playlist_id);
+      if (!tracks?.length || this.queue.length || this.current_playlist?.local_id !== playlist_id) {
+        return { force_restart: false };
+      }
+      const playlist_tracks = useRadioStore().playlistWithSimilar(playlist_id, tracks);
 
       const current_track_index = playlist_tracks.findIndex((track) =>
         this._are_same_tracks(track, this.current_music)
@@ -1612,7 +1616,11 @@ export const usePlayerStore = defineStore("player", {
 
       if (this.current_music) this.played_history.push(this.current_music);
       const next_track = this.queue.shift();
-      await this.play_track(next_track, this.current_playlist, { force_restart, preserve_radio_seed: true });
+      await this.play_track(next_track, this.current_playlist, {
+        force_restart,
+        preserve_radio_seed: true,
+        preserve_queue: true,
+      });
       this.syncState();
     },
 
@@ -1748,6 +1756,73 @@ export const usePlayerStore = defineStore("player", {
     add_to_queue(track) {
       this.queue.unshift(track);
       this.syncState();
+    },
+
+    add_playlist_suggestions(playlist_id, playlist_tracks) {
+      if (
+        this.active_context !== "music" ||
+        this.current_playlist?.local_id !== playlist_id ||
+        (!this.current_music && this.queue.length === 0)
+      ) return;
+
+      const queue = [...this.queue];
+      const queued_ids = new Set(queue.map((track) => track.youtube_id));
+      const seen = new Set([...queued_ids, this.current_music?.youtube_id]);
+      const suggestions = playlist_tracks.filter((track) => {
+        if (track.suggested_for_playlist_id !== playlist_id || seen.has(track.youtube_id)) return false;
+        seen.add(track.youtube_id);
+        return true;
+      });
+      if (!suggestions.length) return;
+
+      if (this.is_shuffle) {
+        for (const track of suggestions) {
+          queue.splice(Math.floor(Math.random() * (queue.length + 1)), 0, track);
+        }
+        this.set_queue(queue);
+        return;
+      }
+
+      const new_ids = new Set(suggestions.map((track) => track.youtube_id));
+      const before_track = new Map();
+      let next_id;
+      for (let index = playlist_tracks.length - 1; index >= 0; index -= 1) {
+        const track = playlist_tracks[index];
+        const id = track.youtube_id;
+        if (new_ids.has(id)) {
+          if (!before_track.has(next_id)) before_track.set(next_id, []);
+          before_track.get(next_id).push(track);
+        } else if (queued_ids.has(id)) {
+          next_id = id;
+        }
+      }
+
+      const merged = [];
+      for (const track of queue) {
+        const before = before_track.get(track.youtube_id);
+        if (before) {
+          merged.push(...before.reverse());
+          before_track.delete(track.youtube_id);
+        }
+        merged.push(track);
+      }
+      merged.push(...(before_track.get(undefined) || []).reverse());
+      this.set_queue(merged);
+    },
+
+    update_playlist_suggestions(playlist_id, youtube_id = null, replacement = null) {
+      const matches = (track) =>
+        track?.suggested_for_playlist_id === playlist_id &&
+        (youtube_id === null || track.youtube_id === youtube_id);
+      const updates_queue = this.queue.some(matches);
+      if (updates_queue) {
+        this.queue = replacement
+          ? this.queue.map((track) => matches(track) ? replacement : track)
+          : this.queue.filter((track) => !matches(track));
+      }
+      const updates_current = replacement && matches(this.current_music);
+      if (updates_current) this.current_music = replacement;
+      if (updates_queue || updates_current) this.syncState();
     },
 
     set_queue(q) {
@@ -1942,7 +2017,14 @@ export const usePlayerStore = defineStore("player", {
           if (prefs.is_shuffle !== undefined) this.is_shuffle = !!prefs.is_shuffle;
           if (["radio_flow", "kadem_nexo", "kadem_health", "kadem_agenda", "kadem_notes"].includes(prefs.active_app)) this.active_app = prefs.active_app;
           if (["music", "podcast"].includes(prefs.active_context)) this.active_context = prefs.active_context;
-          if (Array.isArray(prefs.queue) && prefs.queue.every(track => track && typeof track === "object")) this.queue = prefs.queue;
+          if (Array.isArray(prefs.queue) && prefs.queue.every(track => track && typeof track === "object")) {
+            // A fila compacta do servidor omite a origem das sugestões locais.
+            const local_suggestions = new Map(this.queue
+              .filter((track) => track.is_suggested)
+              .map((track) => [track.youtube_id, track]));
+            this.queue = prefs.queue.map((track) =>
+              track.id && !track.is_suggested ? track : local_suggestions.get(track.youtube_id) ?? track);
+          }
           if (Array.isArray(prefs.podcast_queue) && prefs.podcast_queue.every(ep => ep && typeof ep === "object")) this.podcast_queue = prefs.podcast_queue;
           if (prefs.podcast_playback_rate !== undefined && Number.isFinite(Number(prefs.podcast_playback_rate))) {
             this.podcast_playback_rate = Math.min(2.5, Math.max(0.5, Number(prefs.podcast_playback_rate)));

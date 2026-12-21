@@ -1129,6 +1129,7 @@ async function handleResumePlay(item) {
       ? await radioRepository.getLocalTracks(pl.local_id).catch(() => [])
       : [];
     if (tracks.length > 0) {
+      await radio.refreshPlaylistSimilar(pl).catch(() => {});
       await player.play_playlist_context(pl, tracks);
     } else {
       emit("open-playlist", pl);

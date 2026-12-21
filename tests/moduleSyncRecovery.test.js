@@ -121,6 +121,47 @@ test('player rejeita fila inválida e não reabre um app desconhecido', () => wi
   assert.equal(player.active_app, null);
 }));
 
+test('semelhantes ficam por playlist e entram na fila ativa sem reiniciar a música', () => withModules(async ({ server }) => {
+  const { usePlayerStore } = await server.ssrLoadModule('/src/stores/player.js');
+  const { useRadioStore } = await server.ssrLoadModule('/src/stores/radio.js');
+  const player = usePlayerStore();
+  const radio = useRadioStore();
+  const track = youtube_id => ({ youtube_id });
+  const originals = ['atual', 'proxima', 'terceira', 'quarta'].map(track);
+  const suggestions = ['nova-1', 'nova-2', 'proxima', 'nova-1'].map(track);
+  const ids = items => items.map(item => item.youtube_id);
+  player.syncState = () => {};
+  player.current_playlist = { local_id: 7 };
+  player.current_music = originals[0];
+  player.is_playing = true;
+  player.queue = [track('manual'), ...originals.slice(1)];
+  radio.applyRemotePlaylistSimilar(player.current_playlist, { enabled: true, tracks: suggestions });
+  radio.$reset();
+  assert.equal(radio.playlistSimilar(7).enabled, true);
+  assert.equal(radio.playlistSimilar(8), null);
+
+  const playlist = radio.playlistWithSimilar(7, originals);
+  player.add_playlist_suggestions(8, playlist);
+  assert.deepEqual(ids(player.queue), ['manual', 'proxima', 'terceira', 'quarta']);
+  player.add_playlist_suggestions(7, playlist);
+  player.add_playlist_suggestions(7, playlist);
+  assert.deepEqual(ids(player.queue), ['manual', 'proxima', 'nova-1', 'terceira', 'quarta', 'nova-2']);
+  assert.equal(player.queue[2].is_suggested, true);
+  assert.equal(player.current_music.youtube_id, 'atual');
+  assert.equal(player.is_playing, true);
+
+  player.update_playlist_suggestions(7, 'nova-1', track('nova-1'));
+  player.update_playlist_suggestions(7);
+  assert.deepEqual(ids(player.queue), ['manual', 'proxima', 'nova-1', 'terceira', 'quarta']);
+  player.is_shuffle = true;
+  const random = Math.random;
+  try {
+    Math.random = () => 0;
+    player.add_playlist_suggestions(7, playlist);
+  } finally { Math.random = random; }
+  assert.deepEqual(ids(player.queue), ['nova-2', 'manual', 'proxima', 'nova-1', 'terceira', 'quarta']);
+}));
+
 test('preferências do servidor que chegam depois de um play desta aba não trocam faixa, fila nem app ativo', () => withModules(async ({ server, api }) => {
   const { usePlayerStore } = await server.ssrLoadModule('/src/stores/player.js');
   const player = usePlayerStore();

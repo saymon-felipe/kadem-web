@@ -6,6 +6,7 @@ import { usePlayerStore } from "./player";
 import { apiServices } from "../plugins/apiServices";
 import { useAuthStore } from "@/stores/auth";
 import { useRadioInsightsStore } from './radioInsights';
+import { useDiscoveryStore } from './discovery';
 import { useUtilsStore } from "@/stores/utils";
 import { db } from "../db";
 import { captureSyncSession, normalizeSyncTimestamp, readSyncTimestamp, writeSyncTimestamp, requireSyncArray } from "../utils/syncState";
@@ -26,9 +27,16 @@ function buildDownloadKey(track, media) {
   return `${media}:${track.youtube_id || track.local_id}`;
 }
 
+function playlistSimilarKey(playlist_id) {
+  const user_id = useAuthStore().user?.id;
+  if (user_id == null || playlist_id == null) return null;
+  return `kadem_radio_similar:${JSON.stringify([user_id, playlist_id])}`;
+}
+
 export const useRadioStore = defineStore("radio", {
   state: () => ({
     playlists: [],
+    playlist_similar: {},
     lastSyncTimestamp: readSyncTimestamp("kadem_radio_last_sync"),
     loading: false,
     active_downloads: {},
@@ -45,6 +53,16 @@ export const useRadioStore = defineStore("radio", {
   }),
 
   getters: {
+    playlistSimilar: (state) => (playlist_id) => {
+      const key = playlistSimilarKey(playlist_id);
+      if (!key) return null;
+      if (Object.hasOwn(state.playlist_similar, key)) return state.playlist_similar[key];
+      try {
+        const saved = JSON.parse(localStorage.getItem(key));
+        if (typeof saved?.enabled === "boolean" && Array.isArray(saved.tracks)) return saved;
+      } catch { /* Preferência indisponível neste navegador. */ }
+      return null;
+    },
     isTrackOffline: (state) => (track) => {
       if (!track) return false;
 
@@ -195,6 +213,143 @@ export const useRadioStore = defineStore("radio", {
       }
     },
 
+    savePlaylistSimilar(playlist_id, preference) {
+      const key = playlistSimilarKey(playlist_id);
+      if (!key) return;
+      this.playlist_similar[key] = preference;
+      try {
+        if (preference) localStorage.setItem(key, JSON.stringify(preference));
+        else localStorage.removeItem(key);
+      } catch { /* Mantém a preferência disponível durante a sessão. */ }
+    },
+
+    applyRemotePlaylistSimilar(playlist, preference) {
+      const playlist_id = playlist.local_id;
+      const normalized = {
+        enabled: preference.enabled === true,
+        tracks: preference.tracks.map((track) => ({
+          ...track,
+          local_id: `suggested_${track.youtube_id}`,
+          is_suggested: true,
+          suggested_for_playlist_id: playlist_id,
+        })),
+      };
+      this.savePlaylistSimilar(playlist_id, normalized);
+      return normalized;
+    },
+
+    async refreshPlaylistSimilar(playlist, tracks = null) {
+      if (!playlist.id || !useUtilsStore().connection.connected) return;
+      const isCurrent = captureSyncSession();
+      const before = this.playlistSimilar(playlist.local_id);
+      const path = `/radio/playlists/${playlist.id}/similar`;
+      for (const dismiss of before?.pending_dismissed || []) {
+        await api.put(path, { dismiss });
+        if (!isCurrent()) return;
+      }
+      const { data } = typeof before?.pending_enabled === "boolean"
+        ? await api.put(path, { enabled: before.pending_enabled })
+        : await api.get(path);
+      if (!isCurrent() || !Array.isArray(data?.tracks)) return;
+      // Uma resposta iniciada antes de um clique não substitui a preferência alterada em seguida.
+      if (JSON.stringify(this.playlistSimilar(playlist.local_id)) !== JSON.stringify(before)) return;
+      const has_pending = typeof before?.pending_enabled === "boolean" || before?.pending_dismissed?.length;
+      if (!has_pending && !data.enabled && !data.tracks.length && before) return;
+      if (!has_pending && JSON.stringify(before?.tracks?.map((track) => track.youtube_id)) ===
+          JSON.stringify(data.tracks.map((track) => track.youtube_id)) && before?.enabled === data.enabled) return;
+      const preference = this.applyRemotePlaylistSimilar(playlist, data);
+      const player = usePlayerStore();
+      if (!preference.enabled) player.update_playlist_suggestions(playlist.local_id);
+      else {
+        const remote_ids = new Set(preference.tracks.map((track) => track.youtube_id));
+        for (const track of before?.tracks || []) {
+          if (!remote_ids.has(track.youtube_id)) player.update_playlist_suggestions(playlist.local_id, track.youtube_id);
+        }
+        if (tracks) player.add_playlist_suggestions(playlist.local_id, this.playlistWithSimilar(playlist.local_id, tracks));
+      }
+    },
+
+    dismissPlaylistSimilar(playlist_id, youtube_id) {
+      const preference = this.playlistSimilar(playlist_id);
+      if (!preference) return;
+      const playlist = this.playlists.find((item) => item.local_id === playlist_id);
+      this.savePlaylistSimilar(playlist_id, {
+        ...preference,
+        tracks: preference.tracks.filter((item) => item.youtube_id !== youtube_id),
+        ...(playlist?.id ? { pending_dismissed: [...new Set([...(preference.pending_dismissed || []), youtube_id])] } : {}),
+      });
+      if (playlist?.id && useUtilsStore().connection.connected) {
+        void this.refreshPlaylistSimilar(playlist).catch(() => {});
+      }
+    },
+
+    async setPlaylistSimilarEnabled(playlist, tracks, enabled, { update_queue = true } = {}) {
+      const playlist_id = playlist.local_id;
+      const previous = this.playlistSimilar(playlist_id);
+      const isCurrent = captureSyncSession();
+      let preference;
+      if (playlist.id && useUtilsStore().connection.connected) {
+        const path = `/radio/playlists/${playlist.id}/similar`;
+        for (const dismiss of previous?.pending_dismissed || []) {
+          await api.put(path, { dismiss });
+          if (!isCurrent()) return null;
+        }
+        const { data } = await api.put(path, { enabled });
+        if (!isCurrent()) return null;
+        if (Array.isArray(data?.tracks)) preference = this.applyRemotePlaylistSimilar(playlist, data);
+      }
+      if (!preference) {
+        let suggestions = previous?.tracks || [];
+        if (enabled && !previous?.enabled && !suggestions.length) {
+          const seen = new Set(tracks.map((track) => track.youtube_id));
+          const seeds = [...seen].filter((id) => id && !String(id).startsWith("upload:"));
+          const picked = seeds.length > 2 ? [seeds[0], seeds[Math.floor(seeds.length / 2)]] : seeds.slice(0, 1);
+          const discovery = useDiscoveryStore();
+          const batches = await Promise.allSettled(picked.map((id) => discovery.fetchRadioUpNext(id, { limit: 10 })));
+          if (!isCurrent()) return null;
+          suggestions = batches.flatMap((batch) => batch.status === "fulfilled" ? batch.value || [] : [])
+            .filter((track) => {
+              if (!track?.youtube_id || seen.has(track.youtube_id)) return false;
+              seen.add(track.youtube_id);
+              return true;
+            }).slice(0, 12);
+          if (!suggestions.length) return null;
+        }
+        preference = this.applyRemotePlaylistSimilar(playlist, { enabled, tracks: suggestions });
+        if (playlist.id) {
+          this.savePlaylistSimilar(playlist_id, {
+            ...preference, pending_enabled: enabled, pending_dismissed: previous?.pending_dismissed || [],
+          });
+        }
+      }
+
+      const player = usePlayerStore();
+      if (!preference.enabled) player.update_playlist_suggestions(playlist_id);
+      else if (update_queue) player.add_playlist_suggestions(playlist_id, this.playlistWithSimilar(playlist_id, tracks));
+      return preference;
+    },
+
+    playlistWithSimilar(playlist_id, tracks) {
+      const preference = this.playlistSimilar(playlist_id);
+      if (!preference?.enabled || !preference.tracks.length) return tracks;
+
+      const seen = new Set(tracks.map((track) => track.youtube_id));
+      const suggestions = preference.tracks.filter((track) => {
+        if (!track?.youtube_id || seen.has(track.youtube_id)) return false;
+        seen.add(track.youtube_id);
+        return true;
+      });
+      if (!suggestions.length) return tracks;
+
+      const merged = [];
+      let next = 0;
+      for (const [index, track] of tracks.entries()) {
+        merged.push(track);
+        if ((index + 1) % 2 === 0 && next < suggestions.length) merged.push(suggestions[next++]);
+      }
+      return merged.concat(suggestions.slice(next));
+    },
+
     async clearState() {
       for (const controller of runningDownloads.values()) {
         controller.abort();
@@ -203,6 +358,7 @@ export const useRadioStore = defineStore("radio", {
       this.active_downloads = {};
       this.active_download_types = {};
       this.playlists = [];
+      this.playlist_similar = {};
       this.lastSyncTimestamp = null;
       this.offline_synced_ids = {};
       this.downloaded_youtube_ids = {};
@@ -605,6 +761,8 @@ export const useRadioStore = defineStore("radio", {
       try {
         await radioRepository.deleteLocalPlaylist(localId);
         this.playlists = this.playlists.filter((p) => p.local_id !== localId);
+        this.savePlaylistSimilar(localId, null);
+        usePlayerStore().update_playlist_suggestions(localId);
 
         await syncQueueRepository.addSyncQueueTask({
           type: "DELETE_PLAYLIST",

@@ -207,6 +207,7 @@
                     @add-to-playlist="handle_add_to_another_playlist"
                     @accept-suggestion="handle_accept_suggested_track"
                     @dismiss-suggestion="handle_dismiss_suggested_track"
+                    @download-suggestion="handle_download_suggested_track"
                     @clear-filter="playlist_filter_query = ''"
                   />
                 </template>
@@ -371,6 +372,7 @@ import { useWindowStore } from "@/stores/windows";
 import { useAppStore } from "@/stores/app";
 import { useRadioInsightsStore } from "@/stores/radioInsights";
 import { radioRepository } from "@/services/localData/radioRepository";
+import { captureSyncSession } from "@/utils/syncState";
 import { db } from "@/db";
 
 import RadioLeftRail from "./layout/RadioLeftRail.vue";
@@ -454,7 +456,8 @@ export default {
   setup() {
     const podcastsStore = usePodcastsStore();
     const discoveryStore = useDiscoveryStore();
-    return { podcastsStore, discoveryStore };
+    const radioStore = useRadioStore();
+    return { podcastsStore, discoveryStore, radioStore };
   },
   data() {
     return {
@@ -504,9 +507,8 @@ export default {
       show_upload_modal: false,
       show_uploads_dropdown: false,
       current_upload_id: null,
-      similar_tracks_enabled: false,
-      similar_tracks_loading: false,
-      similar_tracks: [],
+      loading_similar_playlists: {},
+      saving_suggestions: {},
     };
   },
   computed: {
@@ -552,30 +554,14 @@ export default {
     can_go_forward() {
       return this.nav_index < this.nav_stack.length - 1;
     },
+    similar_tracks_enabled() {
+      return this.radioStore.playlistSimilar(this.selected_playlist?.local_id)?.enabled ?? false;
+    },
+    similar_tracks_loading() {
+      return !!this.loading_similar_playlists[this.selected_playlist?.local_id];
+    },
     displayed_playlist_tracks() {
-      if (!this.similar_tracks_enabled || !this.similar_tracks.length) {
-        return this.tracks;
-      }
-      const existingIds = new Set((this.tracks || []).map((t) => t?.youtube_id).filter(Boolean));
-      const suggestions = this.similar_tracks.filter(
-        (s) => s?.youtube_id && !existingIds.has(s.youtube_id),
-      );
-      if (!suggestions.length) return this.tracks;
-
-      const merged = [];
-      let sugIdx = 0;
-      for (let i = 0; i < this.tracks.length; i += 1) {
-        merged.push(this.tracks[i]);
-        if ((i + 1) % 2 === 0 && sugIdx < suggestions.length) {
-          merged.push(suggestions[sugIdx]);
-          sugIdx += 1;
-        }
-      }
-      while (sugIdx < suggestions.length) {
-        merged.push(suggestions[sugIdx]);
-        sugIdx += 1;
-      }
-      return merged;
+      return this.radioStore.playlistWithSimilar(this.selected_playlist?.local_id, this.tracks);
     },
     effective_width() {
       const userState = this._getOrCreateCurrentUserState?.();
@@ -695,6 +681,7 @@ export default {
       "play_playlist_context",
       "toggle_shuffle",
       "add_to_queue",
+      "update_playlist_suggestions",
       "set_mobile_tab",
       "setCurrentPlaylist",
       "setViewedPlaylistId",
@@ -716,6 +703,7 @@ export default {
       "uploadTrackFile",
       "fetchStorageUsage",
       "copyUploadToPlaylist",
+      "downloadTrack",
     ]),
     ...mapActions(useRadioInsightsStore, ["loadLocal", "setReaction"]),
 
@@ -750,6 +738,7 @@ export default {
       }
       this.nav_stack = [...this.nav_stack.slice(0, this.nav_index + 1), route];
       this.nav_index = this.nav_stack.length - 1;
+      if (route.type !== "playlist") this.setViewedPlaylistId(null);
     },
 
     go_back() {
@@ -767,8 +756,9 @@ export default {
     sync_route_selection() {
       const route = this.current_route;
       if (route.type === "playlist" && route.playlist) {
-        this.selected_playlist = route.playlist;
-        void this.load_playlist_tracks(route.playlist);
+        void this.select_playlist(route.playlist);
+      } else {
+        this.setViewedPlaylistId(null);
       }
     },
 
@@ -870,6 +860,8 @@ export default {
 
     async load_data() {
       this.is_loading_data = true;
+      const initial_route = this.current_route;
+      const initial_playlist_id = this.viewed_playlist_id;
       try {
         await Promise.allSettled([
           this._loadFromDB(),
@@ -885,6 +877,13 @@ export default {
             this.discoveryStore.loadHome(),
           ]);
           void this.podcastsStore.syncFeeds({ force: false }).catch(() => {});
+        }
+        if (this.current_route === initial_route && initial_route.type === "music" && initial_playlist_id != null) {
+          if (initial_playlist_id === "liked") this.handle_select_liked_playlist();
+          else {
+            const playlist = this.playlists.find((item) => item.local_id === initial_playlist_id);
+            if (playlist) this.handle_select_playlist(playlist);
+          }
         }
       } finally {
         this.is_loading_data = false;
@@ -946,13 +945,14 @@ export default {
       if (!playlist) return;
       if (this.selected_playlist?.local_id !== playlist.local_id) {
         this.close_playlist_filter();
-        this.similar_tracks_enabled = false;
-        this.similar_tracks = [];
+        this.tracks = [];
       }
       this.close_search();
       this.selected_playlist = playlist;
       this.setViewedPlaylistId(playlist.local_id);
       await this.load_playlist_tracks(playlist);
+      await this.radioStore.refreshPlaylistSimilar(playlist, this.selected_playlist?.local_id === playlist.local_id ? this.tracks : null)
+        .catch(() => {});
     },
 
     async load_playlist_tracks(playlist, options = {}) {
@@ -1074,111 +1074,99 @@ export default {
     },
 
     handle_play_playlist_btn() {
-      const list = this.displayed_playlist_tracks;
-      if (!list || list.length === 0) return;
+      if (!this.displayed_playlist_tracks.length) return;
       if (this.is_current_playlist_active && this.active_context === "music" && this.queue.length > 0) {
         this.toggle_play();
       } else {
-        this.play_playlist_context(this.selected_playlist, list);
+        this.play_playlist_context(this.selected_playlist, this.tracks);
       }
     },
 
     async toggle_playlist_similar() {
-      if (this.similar_tracks_loading) return;
-      if (this.similar_tracks_enabled) {
-        this.similar_tracks_enabled = false;
-        this.similar_tracks = [];
-        useAppStore().showToast?.({ message: "Músicas semelhantes removidas da lista.", type: "info" });
-        return;
-      }
-
-      const eligibleSeeds = (this.tracks || []).filter(
-        (t) => t?.youtube_id && !String(t.youtube_id).startsWith("upload:"),
-      );
-      if (!eligibleSeeds.length) {
-        useAppStore().showToast?.({
-          message: "Adicione pelo menos uma música do YouTube para gerar sugestões semelhantes.",
-          type: "info",
-        });
-        return;
-      }
-
-      this.similar_tracks_loading = true;
+      const playlist = this.selected_playlist;
+      if (!playlist || this.similar_tracks_loading) return;
+      const playlist_id = playlist.local_id;
+      const enabled = !this.similar_tracks_enabled;
+      this.loading_similar_playlists[playlist_id] = true;
       try {
-        const pickedSeeds = eligibleSeeds.length > 2
-          ? [eligibleSeeds[0], eligibleSeeds[Math.floor(eligibleSeeds.length / 2)]]
-          : [eligibleSeeds[0]];
-
-        const existingIds = new Set((this.tracks || []).map((t) => t?.youtube_id).filter(Boolean));
-        const collected = [];
-        const seen = new Set(existingIds);
-
-        const batches = await Promise.allSettled(
-          pickedSeeds.map((seed) => this.discoveryStore.fetchRadioUpNext(seed.youtube_id, { limit: 10 })),
-        );
-
-        for (const res of batches) {
-          if (res.status !== "fulfilled" || !Array.isArray(res.value)) continue;
-          for (const item of res.value) {
-            if (!item?.youtube_id || seen.has(item.youtube_id)) continue;
-            seen.add(item.youtube_id);
-            collected.push({
-              ...item,
-              local_id: `suggested_${item.youtube_id}`,
-              is_suggested: true,
-            });
-            if (collected.length >= 12) break;
-          }
-          if (collected.length >= 12) break;
-        }
-
-        if (!collected.length) {
-          useAppStore().showToast?.({ message: "Não encontramos músicas semelhantes agora.", type: "info" });
-          return;
-        }
-
-        this.similar_tracks = collected;
-        this.similar_tracks_enabled = true;
-        useAppStore().showToast?.({
-          message: `${collected.length} músicas semelhantes intercaladas como sugestão.`,
-          type: "success",
-        });
+        const preference = await this.radioStore.setPlaylistSimilarEnabled(playlist, this.tracks, enabled);
+        const message = !enabled ? "Músicas semelhantes ocultadas."
+          : preference?.enabled ? "Músicas semelhantes exibidas na playlist."
+          : "Não encontramos músicas semelhantes agora.";
+        useAppStore().showToast?.({ message, type: preference?.enabled ? "success" : "info" });
       } catch {
-        useAppStore().showToast?.({ message: "Não foi possível carregar músicas semelhantes.", type: "error" });
+        useAppStore().showToast?.({ message: "Não foi possível alterar as músicas semelhantes.", type: "error" });
       } finally {
-        this.similar_tracks_loading = false;
+        delete this.loading_similar_playlists[playlist_id];
       }
     },
 
     async handle_accept_suggested_track(track) {
-      if (!track || !this.selected_playlist) return;
-      if (this.selected_playlist.is_liked_playlist || this.selected_playlist.local_id === "liked") {
-        await this.setReaction(track, 1);
-        this.similar_tracks = this.similar_tracks.filter((s) => s.youtube_id !== track.youtube_id);
-        await this.load_playlist_tracks(this.selected_playlist, { load_reactions: false });
-        useAppStore().showToast?.({ message: "Adicionada às Músicas Curtidas!", type: "success" });
-        return;
+      const playlist = this.selected_playlist;
+      if (!playlist || !track?.youtube_id || track.suggested_for_playlist_id !== playlist.local_id) return null;
+      const playlist_id = playlist.local_id;
+      const key = JSON.stringify([playlist_id, track.youtube_id]);
+      if (this.saving_suggestions[key]) return null;
+
+      this.saving_suggestions[key] = true;
+      const isCurrent = captureSyncSession();
+      try {
+        let savedTrack;
+        if (playlist.is_liked_playlist || playlist_id === "liked") {
+          await this.setReaction(track, 1);
+          if (!isCurrent()) return null;
+          if (useRadioInsightsStore().reactionFor(track) === 1) {
+            savedTrack = {
+              ...track,
+              local_id: `liked_${track.youtube_id}`,
+              playlist_local_id: "liked",
+              is_suggested: false,
+              suggested_for_playlist_id: null,
+            };
+          }
+        } else {
+          const existing = await radioRepository.getLocalTracks(playlist_id);
+          if (!isCurrent()) return null;
+          savedTrack = existing.find((item) => item.youtube_id === track.youtube_id);
+          if (!savedTrack) {
+            const id = await this.addTrackToPlaylist(playlist, track);
+            if (id != null && isCurrent()) savedTrack = await radioRepository.getLocalTrack(id);
+          }
+        }
+        if (!isCurrent()) return null;
+        if (!savedTrack) {
+          useAppStore().showToast?.({ message: "Não foi possível adicionar a música à playlist.", type: "error" });
+          return null;
+        }
+        this.remove_playlist_suggestion(track, savedTrack);
+        if (this.selected_playlist?.local_id === playlist_id) {
+          await this.load_playlist_tracks(playlist, { load_reactions: false });
+        }
+        if (!isCurrent()) return null;
+        useAppStore().showToast?.({ message: "Música adicionada à playlist!", type: "success" });
+        return savedTrack;
+      } finally {
+        delete this.saving_suggestions[key];
       }
-      const cleanTrack = { ...track };
-      delete cleanTrack.is_suggested;
-      delete cleanTrack.local_id;
-      const newTrackId = await this.addTrackToPlaylist(this.selected_playlist, cleanTrack);
-      this.similar_tracks = this.similar_tracks.filter((s) => s.youtube_id !== track.youtube_id);
-      const savedTrack = await radioRepository.getLocalTrack(newTrackId);
-      if (savedTrack) this.tracks.push(savedTrack);
-      useAppStore().showToast?.({ message: "Música adicionada à playlist!", type: "success" });
+    },
+
+    async handle_download_suggested_track(track, options) {
+      const savedTrack = await this.handle_accept_suggested_track(track);
+      if (savedTrack) await this.downloadTrack(savedTrack, options);
     },
 
     handle_dismiss_suggested_track(track) {
-      if (!track?.youtube_id) return;
-      this.similar_tracks = this.similar_tracks.filter((s) => s.youtube_id !== track.youtube_id);
-      if (this.similar_tracks.length === 0) {
-        this.similar_tracks_enabled = false;
-      }
+      this.remove_playlist_suggestion(track);
+    },
+
+    remove_playlist_suggestion(track, replacement = null) {
+      const playlist_id = track.suggested_for_playlist_id;
+      this.radioStore.dismissPlaylistSimilar(playlist_id, track.youtube_id);
+      this.update_playlist_suggestions(playlist_id, track.youtube_id, replacement);
     },
 
     play_specific_track(track) {
-      this.play_playlist_context(this.selected_playlist, this.displayed_playlist_tracks, track);
+      this.play_playlist_context(this.selected_playlist, this.tracks, track);
     },
 
     async open_playlist_selector(track, event) {

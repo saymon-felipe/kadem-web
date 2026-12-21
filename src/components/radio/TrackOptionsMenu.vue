@@ -7,7 +7,7 @@
         :class="{ 'opens-up': placement.opens_up, 'is-scrollable': placement.max_height !== null }"
         :style="position_style"
       >
-        <button class="menu-item option-red" @click="$emit('delete')">
+        <button v-if="!isSuggested" class="menu-item option-red" @click="$emit('delete')">
           <font-awesome-icon icon="trash-can" />
           <span>Excluir</span>
         </button>
@@ -15,7 +15,7 @@
         <SubmenuTrigger panel-width="220px">
           <template #trigger>
             <font-awesome-icon icon="download" />
-            <span>Baixar</span>
+            <span>{{ isSuggested ? 'Salvar na playlist e baixar' : 'Baixar' }}</span>
           </template>
 
           <button
@@ -57,6 +57,7 @@
           </SubmenuTrigger>
 
           <button
+            v-if="!isSuggested"
             class="menu-item"
             :class="{ 'disabled-item': !canDownloadLyrics || isDownloadingLyrics }"
             :disabled="!canDownloadLyrics || isDownloadingLyrics"
@@ -71,6 +72,7 @@
           </button>
 
           <button
+            v-if="!isSuggested"
             class="menu-item"
             :class="{ 'disabled-item': !hasAudio }"
             :disabled="!hasAudio"
@@ -137,6 +139,7 @@ export default {
     canDownloadVideo: { type: Boolean, default: false },
     canDownloadLyrics: { type: Boolean, default: false },
     isUploadedTrack: { type: Boolean, default: false },
+    isSuggested: { type: Boolean, default: false },
     videoQualities: { type: Array, default: () => [] },
     playlists: { type: Array, default: () => [] },
     existingInPlaylists: { type: Array, default: () => [] },

@@ -8,7 +8,7 @@
 // `req` e `port` são da ponte Agenda/Health/Nexo (utils/genos_bridge.js); saem da URL junto com os demais.
 export const GENOS_QUERY_KEYS = Object.freeze([
   "genos", "playlist", "track", "podcast", "episode", "resume", "queue", "radio",
-  "shuffle", "key", "nonce", "req", "port",
+  "shuffle", "similar", "key", "nonce", "req", "port",
 ]);
 
 const MIN_KEY_LENGTH = 16;
@@ -65,9 +65,11 @@ export function parse_genos_command(query) {
   const queueRaw = readName(query.queue).toLowerCase();
   const queue = queueRaw === "inbox" || queueRaw === "podcasts" ? queueRaw : "";
   const radio = readName(query.radio);
+  const similar = ["1", "true", "sim"].includes(String(first(query.similar) ?? "").toLowerCase());
 
   let target = null;
-  if (playlist) target = { kind: "playlist", name: playlist };
+  if (playlist) target = { kind: "playlist", name: playlist, ...(similar ? { similar } : {}) };
+  else if (similar) target = { kind: "similar", name: "" };
   else if (track) target = { kind: "track", name: track };
   else if (podcast) target = { kind: "podcast", name: podcast };
   else if (episode) target = { kind: "episode", name: episode };
@@ -282,6 +284,8 @@ export function genos_failure_message(reason, name = "") {
   switch (reason) {
     case "playlist_not_found": return `Não encontrei a playlist ${quoted}.`;
     case "playlist_empty": return `A playlist ${quoted} está vazia.`;
+    case "similar_no_playlist": return "Comece a tocar uma playlist para adicionar músicas semelhantes.";
+    case "similar_unavailable": return "Não encontrei músicas semelhantes agora.";
     case "podcast_not_found": return `Não encontrei o podcast ${quoted}.`;
     case "podcast_empty": return `O podcast ${quoted} não tem episódios disponíveis.`;
     case "episode_not_found": return `Não encontrei o episódio ${quoted}.`;

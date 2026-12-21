@@ -153,7 +153,20 @@ export const genosRemote = {
     if (online()) await wait_until(() => player.is_initialized, INITIAL_SYNC_TIMEOUT_MS);
     radioFlowApi.open({ focus: true });
 
+    if (command.kind === "similar") {
+      const playlist = player.current_playlist;
+      if (player.active_context !== "music" || !playlist || !player.current_music) {
+        return { ok: false, reason: "similar_no_playlist" };
+      }
+      const tracks = playlist.local_id === "liked" ? await liked_tracks() : await radioRepository.getLocalTracks(playlist.local_id);
+      const preference = await radio.setPlaylistSimilarEnabled(playlist, tracks, true);
+      return preference?.enabled
+        ? { ok: true, message: "Músicas semelhantes ativadas na playlist." }
+        : { ok: false, reason: "similar_unavailable" };
+    }
+
     if (command.shuffle) radioFlowApi.set_shuffle(true);
+    else if (command.kind === "playlist" && command.similar) radioFlowApi.set_shuffle(false);
     if (player.is_playing) await radioFlowApi.pause();
 
     if (command.kind === "resume") {
@@ -230,6 +243,12 @@ export const genosRemote = {
       if (!available.length && await utils.wait_for_connection(CONNECTION_WAIT_MS)) available = tracks.filter(playable);
       if (!available.length) return { ok: false, reason: "offline_not_downloaded", name: playlist.name };
 
+      if (command.similar) {
+        const preference = await radio.setPlaylistSimilarEnabled(playlist, tracks, true, { update_queue: false });
+        if (!preference?.enabled) return { ok: false, reason: "similar_unavailable" };
+      } else {
+        await radio.refreshPlaylistSimilar(playlist).catch(() => {});
+      }
       await radioFlowApi.play_playlist(playlist, available);
     } else {
       const library = await library_tracks(radio.playlists);

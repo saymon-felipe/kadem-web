@@ -132,6 +132,15 @@
                 <button
                   type="button"
                   class="btn-circle options"
+                  title="Opções da sugestão"
+                  aria-label="Opções da sugestão"
+                  @click.stop="open_menu($event, track)"
+                >
+                  <font-awesome-icon icon="ellipsis-vertical" />
+                </button>
+                <button
+                  type="button"
+                  class="btn-circle options"
                   title="Dispensar sugestão"
                   aria-label="Dispensar sugestão"
                   @click.stop="$emit('dismiss-suggestion', track)"
@@ -185,6 +194,7 @@
 
       <Teleport to="body">
         <TrackOptionsMenu v-model="show_options_menu" :position="options_position"
+          :is-suggested="!!selected_track_for_menu?.is_suggested"
           :has-audio="radioStore.hasTrackAudio(selected_track_for_menu)"
           :has-video="radioStore.hasTrackVideo(selected_track_for_menu)"
           :is-downloading-audio="is_audio_downloading(selected_track_for_menu)"
@@ -275,7 +285,10 @@ export default {
     },
   },
 
-  emits: ["play-track", "delete-track", "request-add", "add-to-queue", "add-to-playlist", "load-more", "clear-filter"],
+  emits: [
+    "play-track", "delete-track", "request-add", "add-to-queue", "add-to-playlist", "load-more",
+    "clear-filter", "accept-suggestion", "dismiss-suggestion", "download-suggestion",
+  ],
 
   setup() {
     const radioStore = useRadioStore();
@@ -340,6 +353,8 @@ export default {
   watch: {
     playlist_id() {
       this.sort_selection = "";
+      this.show_options_menu = false;
+      this.selected_track_for_menu = null;
     },
   },
 
@@ -518,11 +533,13 @@ export default {
       const track = this.selected_track_for_menu;
       if (!track || !this.can_download_video_individually) return;
 
-      this.downloadTrack(track, {
+      const options = {
         media: "video",
-        force: this.radioStore.hasTrackVideo(track),
+        force: !track.is_suggested && this.radioStore.hasTrackVideo(track),
         video_quality,
-      });
+      };
+      if (track.is_suggested) this.$emit("download-suggestion", track, options);
+      else this.downloadTrack(track, options);
       this.show_options_menu = false;
     },
 
@@ -545,9 +562,8 @@ export default {
       const track = this.selected_track_for_menu;
       if (!track || !this.can_download_individually) return;
 
-      this.downloadTrack(track, {
-        force: this.radioStore.isTrackOffline(track),
-      });
+      if (track.is_suggested) this.$emit("download-suggestion", track, { media: "audio" });
+      else this.downloadTrack(track, { force: this.radioStore.isTrackOffline(track) });
       this.show_options_menu = false;
     },
 
@@ -922,7 +938,7 @@ export default {
 
 .track-row {
   display: grid;
-  grid-template-columns: 40px 4fr 2fr 1fr 40px;
+  grid-template-columns: 40px 4fr 2fr 1fr var(--track-actions-width, 40px);
   gap: var(--space-3);
   align-items: center;
   padding: var(--space-3);
@@ -999,6 +1015,7 @@ export default {
 }
 
 .track-row.is-suggested-track {
+  --track-actions-width: 109px;
   background: color-mix(in srgb, var(--ai-accent, var(--blue)) 7%, transparent);
   box-shadow: inset 2px 0 0 var(--ai-accent, var(--blue));
 }
@@ -1297,7 +1314,7 @@ export default {
 }
 
 .is-mobile-track-list .track-row {
-  grid-template-columns: 30px 1fr 40px;
+  grid-template-columns: 30px minmax(0, 1fr) var(--track-actions-width, 40px);
 }
 
 .is-mobile-track-list .col-channel,
@@ -1321,7 +1338,7 @@ export default {
   }
 
   .track-row {
-    grid-template-columns: 30px 1fr 40px;
+    grid-template-columns: 30px minmax(0, 1fr) var(--track-actions-width, 40px);
   }
 
   .col-channel,
