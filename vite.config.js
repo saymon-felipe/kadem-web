@@ -1,17 +1,31 @@
 import { fileURLToPath, URL } from 'node:url';
 import process from 'node:process';
+import { randomUUID } from 'node:crypto';
 import { defineConfig, loadEnv } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
+  const buildId = command === 'build' ? process.env.DEPLOY_ID || randomUUID() : '';
 
   return {
+    define: { 'import.meta.env.KADEM_BUILD_ID': JSON.stringify(buildId) },
     plugins: [
       vue(),
+      {
+        name: 'kadem-build-version',
+        apply: 'build',
+        generateBundle() {
+          this.emitFile({
+            type: 'asset',
+            fileName: 'app-version.json',
+            source: JSON.stringify({ version: buildId }),
+          });
+        },
+      },
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
         injectRegister: null,
         strategies: 'injectManifest',
         srcDir: 'src',

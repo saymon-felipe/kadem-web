@@ -111,11 +111,22 @@ test('projetos, rádio e cofre ignoram respostas recebidas depois da troca de se
   }
 }));
 
-test('player rejeita fila inválida e não reabre um app desconhecido', () => withModules(async ({ server, api }) => {
+test('preferências remotas preservam a navegação local e descartam uma fila inválida', () => withModules(async ({ server, api }) => {
   const { usePlayerStore } = await server.ssrLoadModule('/src/stores/player.js');
   const player = usePlayerStore();
   player.queue = [{ youtube_id: 'preservada' }];
-  api.get = async () => ({ data: { queue: { inválida: true }, active_app: 'app-inexistente' } });
+  let respond;
+  api.get = () => new Promise(resolve => { respond = resolve; });
+  player.setActiveApp('kadem_nexo');
+  const pull = player.pullPlayerState();
+  player.setActiveApp('kadem_health');
+  respond({ data: { queue: { inválida: true }, active_app: 'kadem_nexo', is_shuffle: true } });
+  await pull;
+  assert.equal(player.active_app, 'kadem_health');
+  assert.equal(player.is_shuffle, true);
+
+  player.setActiveApp(null);
+  api.get = async () => ({ data: { active_app: 'radio_flow' } });
   await player.pullPlayerState();
   assert.equal(player.queue[0].youtube_id, 'preservada');
   assert.equal(player.active_app, null);

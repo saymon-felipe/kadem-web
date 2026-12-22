@@ -562,10 +562,6 @@ export const useProjectStore = defineStore("projects", {
         );
 
         await projectRepository.deleteProjectByRemoteId(projectId);
-
-        window.dispatchEvent(
-          new CustomEvent("project-access-revoked", { detail: { projectId } })
-        );
       } catch (error) {
         console.error(`[Security] Erro ao limpar projeto revogado ${projectId}:`, error);
       }

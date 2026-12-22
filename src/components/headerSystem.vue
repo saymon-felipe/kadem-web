@@ -1,7 +1,20 @@
 <template>
   <div class="header-wrapper">
     <header class="glass">
-      <NotificationTray />
+      <NotificationTray>
+        <button
+          v-if="appUpdate.available"
+          type="button"
+          class="app-update-button"
+          :title="appUpdateLabel"
+          :aria-label="appUpdateLabel"
+          :aria-busy="appUpdate.applying"
+          :disabled="appUpdate.applying"
+          @click="updateApp"
+        >
+          <font-awesome-icon icon="rotate-right" aria-hidden="true" />
+        </button>
+      </NotificationTray>
       <button class="plan-pill" @click="open_plan_modal" :class="{ 'is-pro': is_pro }" title="Gerenciar Plano">
         <span class="status-dot"></span>
         {{ plan_label }}
@@ -105,6 +118,7 @@ import ContextMenu from "./ContextMenu.vue";
 import StartMenu from "./startMenu/StartMenu.vue";
 import SubscriptionModal from "./SubscriptionModal.vue";
 import NotificationTray from "./notifications/NotificationTray.vue";
+import { appUpdateState, applyAppUpdate } from "@/services/appUpdates";
 import { mobileNavigationMixin } from "@/utils/mobileNavigation";
 
 const ANIMATION_DURATION = 150;
@@ -133,6 +147,12 @@ export default {
     };
   },
   computed: {
+    appUpdate() {
+      return appUpdateState;
+    },
+    appUpdateLabel() {
+      return this.appUpdate.applying ? "Atualizando o Kadem…" : "Nova versão disponível. Atualizar Kadem";
+    },
     mobile_back_active() {
       return this.show_credits_dropdown || this.contextMenu.isOpen;
     },
@@ -180,6 +200,14 @@ export default {
     },
   },
   methods: {
+    async updateApp() {
+      if (!await applyAppUpdate()) {
+        useAppStore().showToast({
+          type: "warning",
+          message: "A atualização não pôde ser aplicada. Verifique a conexão e tente novamente.",
+        });
+      }
+    },
     mobile_back() {
       if (this.show_credits_dropdown) this.show_credits_dropdown = false;
       else this.closeContextMenu();
@@ -479,6 +507,40 @@ header {
   transform: translateY(-50%);
 }
 
+header .app-update-button {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--plan-pill-border);
+  background: var(--plan-pill-bg);
+  color: var(--ai-accent);
+  font-size: 1.05rem;
+}
+
+.app-update-button::before {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.app-update-button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.app-update-button:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+
 .ai-credits-anchor .ai-credits-badge {
   width: auto !important;
   min-width: 0 !important;
@@ -724,6 +786,10 @@ header {
     justify-content: center;
   }
 
+  header:has(.app-update-button) {
+    padding-left: 92px;
+  }
+
   header button.header-button {
     width: 44px;
     height: 44px;
@@ -747,6 +813,10 @@ header {
   header {
     padding: 0 40px;
     gap: 1px;
+  }
+
+  header:has(.app-update-button) {
+    padding-right: 38px;
   }
 
   header button.header-button {

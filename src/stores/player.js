@@ -1837,7 +1837,6 @@ export const usePlayerStore = defineStore("player", {
 
     setActiveApp(appName) {
       this.active_app = appName;
-      this.syncState();
     },
 
     setActiveAppTab(tabKey, tabId) {
@@ -2015,7 +2014,6 @@ export const usePlayerStore = defineStore("player", {
 
         if (prefs && Object.keys(prefs).length > 0) {
           if (prefs.is_shuffle !== undefined) this.is_shuffle = !!prefs.is_shuffle;
-          if (["radio_flow", "kadem_nexo", "kadem_health", "kadem_agenda", "kadem_notes"].includes(prefs.active_app)) this.active_app = prefs.active_app;
           if (["music", "podcast"].includes(prefs.active_context)) this.active_context = prefs.active_context;
           if (Array.isArray(prefs.queue) && prefs.queue.every(track => track && typeof track === "object")) {
             // A fila compacta do servidor omite a origem das sugestões locais.
@@ -2142,7 +2140,6 @@ export const usePlayerStore = defineStore("player", {
         : null;
 
       const payload = {
-        active_app: this.active_app,
         active_context: this.active_context,
         is_shuffle: this.is_shuffle,
         playback_position: this.active_context === "music" ? this.playback_position : this.music_playback_position,

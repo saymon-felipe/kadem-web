@@ -6,8 +6,13 @@ import { clientsClaim } from "workbox-core";
 import { backgroundPull, BACKGROUND_TAG } from "./services/backgroundSync";
 import { db } from "./db";
 
-self.skipWaiting();
 clientsClaim();
+self.addEventListener("message", (event) => {
+  if (event.data?.type === "SKIP_WAITING") event.waitUntil(self.skipWaiting());
+  if (event.data?.type === "KADEM_BUILD_ID") {
+    event.ports[0]?.postMessage(import.meta.env.KADEM_BUILD_ID);
+  }
+});
 cleanupOutdatedCaches();
 precacheAndRoute(self.__WB_MANIFEST);
 registerRoute(new NavigationRoute(createHandlerBoundToURL("/index.html"), { denylist: [/^\/api(?:\/|$)/] }));

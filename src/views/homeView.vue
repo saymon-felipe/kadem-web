@@ -123,15 +123,15 @@ export default {
 
       if (type === "light") this.isLightBgReady = false;
       else this.isDarkBgReady = false;
-      this.isLoading = true;
-
       const img = new Image();
       img.onload = () => {
+        if (url !== (type === "light" ? this.lightBgUrl : this.darkBgUrl)) return;
         if (type === "light") this.isLightBgReady = true;
         else this.isDarkBgReady = true;
         this.checkIfReady();
       };
       img.onerror = () => {
+        if (url !== (type === "light" ? this.lightBgUrl : this.darkBgUrl)) return;
         console.error(`Falha ao carregar imagem de fundo (${type}):`, url);
         if (type === "light") this.isLightBgReady = true;
         else this.isDarkBgReady = true;
@@ -201,10 +201,6 @@ export default {
       this.updateMobileStatus();
     },
 
-    handleProjectRevoked() {
-      this.$router.go();
-    },
-
     checkLandingSource() {
       const source = this.$route.query.source;
       if (source === "site_landing") {
@@ -216,9 +212,6 @@ export default {
         }, 500);
       }
     },
-  },
-  created() {
-    window.addEventListener("project-access-revoked", this.handleProjectRevoked);
   },
   mounted: function () {
     this.handleResize();
@@ -245,7 +238,6 @@ export default {
   beforeUnmount() {
     window.removeEventListener('online', this.syncOpenFinanceOnEntry);
     window.removeEventListener("resize", this.handleResize);
-    window.removeEventListener("project-access-revoked", this.handleProjectRevoked);
     document.removeEventListener("visibilitychange", this.handleVisibilityChange);
   },
 };

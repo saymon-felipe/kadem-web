@@ -35,6 +35,7 @@
         {{ unreadCount > 99 ? "99+" : unreadCount }}
       </span>
     </button>
+    <slot />
 
     <!-- Context Menu no botão direito (teleportado para o body) -->
     <Teleport to="body">
@@ -295,6 +296,7 @@ export default {
   bottom: 0;
   left: 6px;
   display: flex;
+  gap: 4px;
   align-items: center;
   z-index: 10;
 }

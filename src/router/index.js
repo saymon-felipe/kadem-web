@@ -123,23 +123,4 @@ router.afterEach((to) => {
   appStore.syncThemeForRoute(to, { deferInternal: true });
 });
 
-router.onError((error) => {
-  const chunkFailedMessage = /Loading chunk [\d]+ failed/;
-  const dynamicImportFailedMessage = /dynamically imported module/;
-  const importFailedMessage = /error loading dynamic model/;
-
-  if (
-    error.message.match(chunkFailedMessage) ||
-    error.message.match(dynamicImportFailedMessage) ||
-    error.message.match(importFailedMessage)
-  ) {
-    if (navigator.onLine) {
-      console.log('[Router] Chunk load error detected, reloading...');
-      window.location.reload(true);
-    } else {
-      console.warn('[Router] Chunk load failed while offline. Keeping the cached route active.');
-    }
-  }
-});
-
 export default router;
