@@ -5,6 +5,7 @@
       'has-reaction': currentVote !== 0,
       'is-liked': currentVote === 1,
       'is-disliked': currentVote === -1,
+      'always-visible': alwaysVisible,
     }"
     role="group"
     aria-label="Sua avaliação da música"
@@ -37,6 +38,7 @@ import { useRadioInsightsStore } from '@/stores/radioInsights';
 
 const props = defineProps({
   track: { type: Object, default: null },
+  alwaysVisible: { type: Boolean, default: false },
 });
 
 const store = useRadioInsightsStore();
@@ -76,13 +78,14 @@ onMounted(() => {
 }
 
 /* Quando já possui avaliação, mantém visível */
-.track-reaction.has-reaction {
+.track-reaction.has-reaction,
+.track-reaction.always-visible {
   opacity: 1;
   pointer-events: auto;
 }
 
 /* Quando tem avaliação mas o mouse não está sobre a linha ou título, exibe apenas a avaliação atual */
-.track-row:not(:hover) .track-reaction.has-reaction:not(:hover) button:not(.selected) {
+.track-row:not(:hover) .track-reaction.has-reaction:not(.always-visible):not(:hover) button:not(.selected) {
   opacity: 0;
   width: 0;
   min-width: 0;

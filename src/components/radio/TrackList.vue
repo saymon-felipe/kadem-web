@@ -60,13 +60,6 @@
               <div class="meta">
                 <div class="title-row">
                   <strong :title="decode_html_entities(track.title)">{{ decode_html_entities(track.title) }}</strong>
-                  <span
-                    v-if="track.is_suggested"
-                    class="suggested-badge"
-                    title="Sugestão semelhante — não faz parte da playlist"
-                  >
-                    Sugestão
-                  </span>
                   <font-awesome-icon v-if="track.source === 'upload'" icon="cloud-arrow-up" class="upload-badge"
                     title="Música enviada por você" />
                   <YoutubePlaybackBadge
@@ -74,44 +67,41 @@
                     compact
                     placement="bottom"
                   />
-                  <TrackReaction :track="track" />
+                  <font-awesome-icon v-if="is_lyric_loading(track.youtube_id)" icon="spinner" spin
+                    class="status-icon lyrics-icon loading" title="Baixando legenda..." />
+                  <font-awesome-icon v-else-if="track_has_lyrics(track)" icon="closed-captioning"
+                    class="status-icon lyrics-icon success" title="Legenda disponível" />
+                  <font-awesome-icon v-else-if="track_lyrics_unavailable(track)" icon="closed-captioning"
+                    class="status-icon lyrics-icon disabled" title="Nenhuma legenda encontrada" />
+                  <div v-if="active_downloads[track.local_id] !== undefined" class="progress-ring-container" :title="active_downloads[track.local_id] === 0
+                      ? 'Iniciando download...'
+                      : `Baixando (${active_download_types[track.local_id] === 'video' ? 'vídeo' : 'áudio'}): ${active_downloads[track.local_id]}%`
+                    ">
+                    <svg class="progress-ring" viewBox="0 0 20 20" :class="{
+                      'is-indeterminate': active_downloads[track.local_id] === 0,
+                    }">
+                      <circle class="progress-ring__circle--bg" stroke="currentColor" stroke-width="2" fill="transparent"
+                        r="8" cx="10" cy="10" />
+                      <circle class="progress-ring__circle" stroke="currentColor" stroke-width="2" fill="transparent"
+                        r="8" cx="10" cy="10" stroke-dasharray="50.26"
+                        :stroke-dashoffset="get_progress_offset(active_downloads[track.local_id])" />
+                    </svg>
+                  </div>
+                  <font-awesome-icon v-if="radioStore.isTrackOffline(track)" icon="circle-check"
+                    class="status-icon offline-ready" title="Áudio baixado (Disponível Offline)" />
+                  <font-awesome-icon v-if="radioStore.hasTrackVideo(track)" icon="film"
+                    class="status-icon video-ready" title="Vídeo baixado (Disponível Offline)" />
                 </div>
-                <small class="mobile-only-artist">{{ decode_html_entities(track.channel) }}</small>
-              </div>
-
-              <div class="lyrics-indicator">
-                <font-awesome-icon v-if="is_lyric_loading(track.youtube_id)" icon="spinner" spin
-                  class="status-icon loading" title="Baixando legenda..." />
-                <font-awesome-icon v-else-if="track_has_lyrics(track)" icon="closed-captioning"
-                  class="status-icon success" title="Legenda disponível" />
-                <font-awesome-icon v-else-if="track_lyrics_unavailable(track)" icon="closed-captioning"
-                  class="status-icon disabled" title="Nenhuma legenda encontrada" />
-              </div>
-
-              <div class="status-icons"
-                v-if="radioStore.isTrackOffline(track) || radioStore.hasTrackVideo(track) || active_downloads[track.local_id] !== undefined">
-                <div v-if="active_downloads[track.local_id] !== undefined" class="progress-ring-container" :title="active_downloads[track.local_id] === 0
-                    ? 'Iniciando download...'
-                    : `Baixando (${active_download_types[track.local_id] === 'video' ? 'vídeo' : 'áudio'}): ${active_downloads[track.local_id]}%`
-                  ">
-                  <svg class="progress-ring" width="20" height="20" :class="{
-                    'is-indeterminate': active_downloads[track.local_id] === 0,
-                  }">
-                    <circle class="progress-ring__circle--bg" stroke="currentColor" stroke-width="2" fill="transparent"
-                      r="8" cx="10" cy="10" />
-                    <circle class="progress-ring__circle" stroke="currentColor" stroke-width="2" fill="transparent"
-                      r="8" cx="10" cy="10" stroke-dasharray="50.26"
-                      :stroke-dashoffset="get_progress_offset(active_downloads[track.local_id])" />
-                  </svg>
+                <div class="artist-row">
+                  <small class="track-artist">{{ decode_html_entities(track.channel) }}</small>
+                  <span v-if="track.is_suggested" class="suggested-badge" title="Sugestão semelhante — não faz parte da playlist">
+                    Sugestão
+                  </span>
+                  <TrackReaction :track="track" :always-visible="mode === 'playlist'" />
                 </div>
-                <span v-if="radioStore.isTrackOffline(track)" class="status-icon offline-ready"
-                  title="Áudio baixado (Disponível Offline)">
-                  <font-awesome-icon icon="circle-check" />
-                </span>
-                <span v-if="radioStore.hasTrackVideo(track)" class="status-icon video-ready"
-                  title="Vídeo baixado (Disponível Offline)">
-                  <font-awesome-icon icon="film" />
-                </span>
+                <small v-if="track.is_suggested && replacing_suggestion_id === track.youtube_id" class="suggestion-progress" role="status">
+                  Buscando outra sugestão…
+                </small>
               </div>
             </div>
 
@@ -137,8 +127,8 @@
                 <button
                   type="button"
                   class="btn-circle options"
-                  title="Trocar sugestão"
-                  aria-label="Trocar sugestão"
+                  :title="replacing_suggestion_id === track.youtube_id ? 'Buscando outra sugestão…' : 'Trocar sugestão'"
+                  :aria-label="replacing_suggestion_id === track.youtube_id ? 'Buscando outra sugestão…' : 'Trocar sugestão'"
                   :disabled="replacing_suggestion_id !== null"
                   @click.stop="$emit('replace-suggestion', track)"
                 >
@@ -981,13 +971,12 @@ export default {
   font-weight: 600;
 }
 
-.mobile-only-artist {
-  display: none;
+.track-artist {
   font-size: 0.75rem;
   color: var(--gray-400);
 }
 
-.track-row span {
+.track-row > span {
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
@@ -1043,8 +1032,7 @@ export default {
 }
 
 .suggested-badge {
-  display: inline-flex;
-  align-items: center;
+  display: block;
   padding: 1px 7px;
   border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--ai-accent, var(--blue)) 16%, transparent);
@@ -1052,8 +1040,10 @@ export default {
   font-size: 0.68rem;
   font-weight: 700;
   letter-spacing: 0.02em;
-  flex-shrink: 0;
-  flex-grow: 0 !important;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .col-actions {
@@ -1130,9 +1120,13 @@ export default {
 .title-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   max-width: 100%;
+}
+
+.title-row > :not(strong) {
+  flex: none;
 }
 
 .title-row strong {
@@ -1144,12 +1138,25 @@ export default {
   flex-shrink: 1;
 }
 
-.meta strong,
-.meta small {
+.artist-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.track-artist {
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   display: block;
+}
+
+.suggestion-progress {
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  line-height: 1.25;
 }
 
 .duration-text {
@@ -1157,6 +1164,8 @@ export default {
 }
 
 .progress-ring {
+  width: 18px;
+  height: 18px;
   transform-origin: center;
 }
 
@@ -1190,20 +1199,6 @@ export default {
   transform: rotate(-90deg);
   transform-origin: 50% 50%;
   color: var(--blue);
-}
-
-.status-icons {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: fit-content;
-  height: 24px;
-  gap: 7px;
-
-  & span {
-    flex-grow: initial !important;
-  }
 }
 
 .status-icon {
@@ -1297,28 +1292,22 @@ export default {
   transform: scale(1.1);
 }
 
-.lyrics-indicator {
-  display: inline-flex;
-  margin-left: 6px;
-  align-items: center;
-}
-
 .upload-badge {
   flex-shrink: 0;
   font-size: 0.75rem;
   color: var(--text-muted, var(--text-secondary));
 }
 
-.lyrics-indicator .status-icon {
+.lyrics-icon {
   font-size: 0.75rem;
 }
 
-.lyrics-indicator .status-icon.success {
+.lyrics-icon.success {
   color: var(--color-income);
   opacity: 0.8;
 }
 
-.lyrics-indicator .status-icon.disabled {
+.lyrics-icon.disabled {
   color: var(--text-secondary);
   opacity: 0.35;
 }
@@ -1332,21 +1321,7 @@ export default {
   display: none !important;
 }
 
-.is-mobile-track-list .mobile-only-artist {
-  display: block;
-}
-
-.is-mobile-track-list :deep(.track-reaction),
-.is-mobile-track-list .track-reaction {
-  display: none !important;
-}
-
 @container (max-width: 1100px) {
-  :deep(.track-reaction),
-  .track-reaction {
-    display: none !important;
-  }
-
   .track-row {
     grid-template-columns: 30px minmax(0, 1fr) var(--track-actions-width);
   }
@@ -1355,10 +1330,6 @@ export default {
   .col-duration,
   .desktop-only-artist {
     display: none !important;
-  }
-
-  .mobile-only-artist {
-    display: block;
   }
 
   .tracks-table {
@@ -1375,10 +1346,13 @@ export default {
   }
 }
 
-@media (max-width: 1100px) {
-  :deep(.track-reaction),
-  .track-reaction {
-    display: none !important;
+@container (max-width: 380px) {
+  .track-row {
+    gap: var(--space-2);
+  }
+
+  .track-title-col {
+    gap: var(--space-2);
   }
 }
 

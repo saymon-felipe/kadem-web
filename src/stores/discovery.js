@@ -265,7 +265,7 @@ export const useDiscoveryStore = defineStore('discovery', {
       }
     },
 
-    async fetchRadioUpNext(video_id, { limit = 20, force = false } = {}) {
+    async fetchRadioUpNext(video_id, { limit = 20, force = false, timeout, throwOnError = false } = {}) {
       if (!video_id) return [];
       this.error = null;
       try {
@@ -278,6 +278,7 @@ export const useDiscoveryStore = defineStore('discovery', {
           fetcher: async () => {
             const { data } = await api.get(`/radio/discover/radio/${encodeURIComponent(video_id)}`, {
               params: { limit },
+              timeout,
             });
             return Array.isArray(data?.items) ? data.items : (Array.isArray(data) ? data : []);
           },
@@ -285,6 +286,7 @@ export const useDiscoveryStore = defineStore('discovery', {
         });
       } catch (error) {
         this.error = error?.response?.data?.message || error?.message || 'Erro ao carregar próximas faixas.';
+        if (throwOnError) throw error;
         return [];
       }
     },

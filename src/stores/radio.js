@@ -13,6 +13,7 @@ import { captureSyncSession, normalizeSyncTimestamp, readSyncTimestamp, writeSyn
 import { downloadMediaProgressively } from "../utils/media_download";
 
 const runningDownloads = new Map();
+const SUGGESTION_REQUEST_TIMEOUT_MS = 22000;
 let isPageUnloading = false;
 
 if (typeof window !== "undefined") {
@@ -287,16 +288,19 @@ export const useRadioStore = defineStore("radio", {
       const playlist_id = playlist.local_id;
       const isCurrent = captureSyncSession();
       const previous = this.playlistSimilar(playlist_id);
-      if (!previous?.enabled || !previous.tracks.some(track => track.youtube_id === youtube_id)) return false;
+      if (!previous?.enabled || !previous.tracks.some(track => track.youtube_id === youtube_id)) return "unavailable";
 
       let replacement;
       if (playlist.id) {
         if (previous.pending_dismissed?.length || typeof previous.pending_enabled === "boolean") {
           await this.refreshPlaylistSimilar(playlist, tracks);
-          if (!isCurrent()) return false;
+          if (!isCurrent()) return "unavailable";
         }
-        const { data } = await api.put(`/radio/playlists/${playlist.id}/similar`, { replace: youtube_id });
-        if (!isCurrent()) return false;
+        const { data } = await api.put(`/radio/playlists/${playlist.id}/similar`, { replace: youtube_id }, {
+          timeout: SUGGESTION_REQUEST_TIMEOUT_MS,
+        });
+        if (!isCurrent()) return "unavailable";
+        if (data?.replacement_status === "timeout") return "timeout";
         if (!Array.isArray(data?.tracks)) throw new Error("Resposta inválida de músicas semelhantes.");
         const pending = this.playlistSimilar(playlist_id)?.pending_dismissed || [];
         const preference = this.applyRemotePlaylistSimilar(playlist, {
@@ -309,13 +313,17 @@ export const useRadioStore = defineStore("radio", {
           usePlayerStore().update_playlist_suggestions(playlist_id, youtube_id);
         }
       } else {
-        const candidates = await useDiscoveryStore().fetchRadioUpNext(youtube_id, { limit: 10 });
-        if (!isCurrent()) return false;
+        const candidates = await useDiscoveryStore().fetchRadioUpNext(youtube_id, {
+          limit: 25,
+          timeout: SUGGESTION_REQUEST_TIMEOUT_MS,
+          throwOnError: true,
+        });
+        if (!isCurrent()) return "unavailable";
         const current = this.playlistSimilar(playlist_id);
-        if (!current?.enabled || !current.tracks.some(track => track.youtube_id === youtube_id)) return false;
+        if (!current?.enabled || !current.tracks.some(track => track.youtube_id === youtube_id)) return "unavailable";
         const seen = new Set([...tracks, ...current.tracks].map(track => track.youtube_id));
         const candidate = candidates.find(track => track?.youtube_id && !seen.has(track.youtube_id));
-        if (!candidate) return false;
+        if (!candidate) return "unavailable";
         const preference = this.applyRemotePlaylistSimilar(playlist, {
           enabled: true,
           tracks: current.tracks.map(track => track.youtube_id === youtube_id ? candidate : track),
@@ -323,14 +331,14 @@ export const useRadioStore = defineStore("radio", {
         replacement = preference.tracks.find(track => track.youtube_id === candidate.youtube_id);
       }
 
-      if (!replacement) return false;
+      if (!replacement) return "unavailable";
       const player = usePlayerStore();
       const already_in_player = [player.current_music, ...player.queue]
         .some(track => track?.youtube_id === replacement.youtube_id);
       player.update_playlist_suggestions(playlist_id, youtube_id, already_in_player ? null : replacement, {
         update_current: false,
       });
-      return true;
+      return "replaced";
     },
 
     async setPlaylistSimilarEnabled(playlist, tracks, enabled, { update_queue = true } = {}) {

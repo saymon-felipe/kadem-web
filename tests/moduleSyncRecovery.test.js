@@ -188,12 +188,20 @@ test('troca uma sugestão sincronizada na fila e deixa a faixa atual tocar', () 
   player.current_music = preference.tracks[0];
   player.queue = [tracks[0], ...preference.tracks];
 
-  api.put = async (url, body) => {
+  api.put = async (url, body, options) => {
     assert.equal(url, '/radio/playlists/3/similar');
     assert.deepEqual(body, { replace: 'anterior' });
+    assert.ok(options.timeout > 15000);
+    return { data: { enabled: true, tracks: preference.tracks, replacement_status: 'timeout' } };
+  };
+  assert.equal(await radio.replacePlaylistSimilar(playlist, tracks, 'anterior'), 'timeout');
+  assert.deepEqual(radio.playlistSimilar(7).tracks.map(item => item.youtube_id), ['anterior', 'outra']);
+  assert.deepEqual(player.queue.map(item => item.youtube_id), ['salva', 'anterior', 'outra']);
+
+  api.put = async () => {
     return { data: { enabled: true, tracks: [track('substituta'), track('outra')], replaced_with: 'substituta' } };
   };
-  assert.equal(await radio.replacePlaylistSimilar(playlist, tracks, 'anterior'), true);
+  assert.equal(await radio.replacePlaylistSimilar(playlist, tracks, 'anterior'), 'replaced');
   assert.deepEqual(radio.playlistSimilar(7).tracks.map(item => item.youtube_id), ['substituta', 'outra']);
   assert.deepEqual(player.queue.map(item => item.youtube_id), ['salva', 'substituta', 'outra']);
   assert.equal(player.current_music.youtube_id, 'anterior');

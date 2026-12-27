@@ -118,8 +118,8 @@
                         :title="similar_tracks_enabled ? 'Ocultar músicas semelhantes sugeridas' : 'Intercalar músicas semelhantes sugeridas nesta playlist'"
                       >
                         <font-awesome-icon
-                          :icon="similar_tracks_loading ? 'spinner' : 'wand-magic-sparkles'"
-                          :spin="similar_tracks_loading"
+                          :icon="similar_toggle_loading ? 'spinner' : 'wand-magic-sparkles'"
+                          :spin="similar_toggle_loading"
                         />
                         <span>Semelhantes</span>
                       </button>
@@ -560,6 +560,9 @@ export default {
     },
     similar_tracks_loading() {
       return !!this.loading_similar_playlists[this.selected_playlist?.local_id];
+    },
+    similar_toggle_loading() {
+      return this.loading_similar_playlists[this.selected_playlist?.local_id] === true;
     },
     replacing_suggestion_id() {
       const loading = this.loading_similar_playlists[this.selected_playlist?.local_id];
@@ -1174,10 +1177,15 @@ export default {
       const isCurrent = captureSyncSession();
       this.loading_similar_playlists[playlist_id] = track.youtube_id;
       try {
-        const replaced = await this.radioStore.replacePlaylistSimilar(playlist, this.tracks, track.youtube_id);
-        if (isCurrent() && !replaced) notify("Nenhuma outra sugestão disponível agora.", "info");
-      } catch {
-        if (isCurrent()) notify("Não foi possível trocar a sugestão.", "error");
+        const outcome = await this.radioStore.replacePlaylistSimilar(playlist, this.tracks, track.youtube_id);
+        if (!isCurrent()) return;
+        if (outcome === "replaced") notify("Sugestão trocada.", "success");
+        else if (outcome === "timeout") notify("A busca demorou demais. A sugestão atual foi mantida.", "info");
+        else notify("Nenhuma outra sugestão disponível agora.", "info");
+      } catch (error) {
+        if (!isCurrent()) return;
+        const timed_out = error?.code === "ECONNABORTED" || error?.code === "ETIMEDOUT" || error?.response?.status === 504;
+        notify(timed_out ? "A conexão demorou demais para confirmar a troca." : "Não foi possível trocar a sugestão.", "error");
       } finally {
         delete this.loading_similar_playlists[playlist_id];
       }

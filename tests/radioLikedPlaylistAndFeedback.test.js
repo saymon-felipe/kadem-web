@@ -27,6 +27,7 @@ async function withRadioFlow(run) {
         },
         load(id) {
           if (id === '\0radio-component') return 'export default {};';
+          if (id === '\0radio-store-app') return 'export const toasts = []; export const useAppStore = () => ({ showToast: toast => toasts.push(toast) });';
           if (id.startsWith('\0radio-store-')) return `export const ${stubs[id.slice('\0radio-store-'.length)]} = () => ({});`;
           if (id === '\0radio-repository') return 'export const radioRepository = {};';
           if (id === '\0radio-api') return 'export const api = {};';
@@ -41,7 +42,8 @@ async function withRadioFlow(run) {
   try {
     const { default: RadioFlow } = await server.ssrLoadModule('/src/components/radio/RadioFlow.vue');
     const { radioRepository } = await server.ssrLoadModule('\0radio-repository');
-    await run(RadioFlow, radioRepository);
+    const { toasts } = await server.ssrLoadModule('\0radio-store-app');
+    await run(RadioFlow, radioRepository, toasts);
   } finally { await server.close(); }
 }
 
@@ -190,5 +192,28 @@ test('atualizar curtidas não recarrega as próprias reações em um ciclo de wa
       assert.deepEqual(context.tracks, [], 'Remover uma curtida atualiza a playlist ainda aberta');
       assert.equal(loads, 1);
     } finally { stop(); }
+  });
+});
+
+test('a troca mostra progresso só na sugestão e confirma a conclusão', async () => {
+  await withRadioFlow(async (RadioFlow, _repository, toasts) => {
+    const replacement = deferred();
+    const playlist = { local_id: 2 };
+    const track = { youtube_id: 'sugestao', suggested_for_playlist_id: playlist.local_id };
+    const context = radioContext(RadioFlow, {
+      selected_playlist: playlist,
+      connection: { connected: true },
+      radioStore: { replacePlaylistSimilar: () => replacement.promise },
+      similar_tracks_loading: false,
+    });
+
+    const pending = RadioFlow.methods.handle_replace_suggested_track.call(context, track);
+    assert.equal(RadioFlow.computed.replacing_suggestion_id.call(context), track.youtube_id);
+    assert.equal(RadioFlow.computed.similar_toggle_loading.call(context), false);
+    replacement.resolve('replaced');
+    await pending;
+
+    assert.equal(RadioFlow.computed.replacing_suggestion_id.call(context), null);
+    assert.deepEqual(toasts, [{ message: 'Sugestão trocada.', type: 'success' }]);
   });
 });
