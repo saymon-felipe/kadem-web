@@ -26,7 +26,7 @@ Se a tarefa for uma classe conhecida (feature nova como janela do shell, mudanç
 Iteração:
 
 - Novas instruções de projeto devem ser atualizadas em `kadem-ai-context/docs/`, criando e/ou alterando arquivos existentes — não crie documentação técnica dentro deste repositório (`kadem-web`).
-- `kadem-ai-context` é commitado automaticamente quando alterado (skill `context-commit`), mas nunca dê `git push` nele sem o usuário pedir.
+- `kadem-ai-context` é commitado automaticamente quando alterado (skill `context-commit`). O push dele só é feito depois que o commit de origem estiver em `origin/dev` deste projeto (condições na skill); fora disso, nunca dê `git push` nele sem o usuário pedir.
 
 Regra de trabalho:
 

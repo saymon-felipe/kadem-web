@@ -97,7 +97,7 @@
                   <span v-if="track.is_suggested" class="suggested-badge" title="Sugestão semelhante — não faz parte da playlist">
                     Sugestão
                   </span>
-                  <TrackReaction :track="track" :always-visible="mode === 'playlist'" />
+                  <TrackReaction :track="track" />
                 </div>
                 <small v-if="track.is_suggested && replacing_suggestion_id === track.youtube_id" class="suggestion-progress" role="status">
                   Buscando outra sugestão…
@@ -1321,7 +1321,15 @@ export default {
   display: none !important;
 }
 
+.is-mobile-track-list :deep(.track-reaction) {
+  display: none;
+}
+
 @container (max-width: 1100px) {
+  .track-row :deep(.track-reaction) {
+    display: none;
+  }
+
   .track-row {
     grid-template-columns: 30px minmax(0, 1fr) var(--track-actions-width);
   }
@@ -1353,6 +1361,12 @@ export default {
 
   .track-title-col {
     gap: var(--space-2);
+  }
+}
+
+@media (max-width: 1100px) {
+  .track-row :deep(.track-reaction) {
+    display: none;
   }
 }
 
