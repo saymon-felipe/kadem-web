@@ -1810,7 +1810,7 @@ export const usePlayerStore = defineStore("player", {
       this.set_queue(merged);
     },
 
-    update_playlist_suggestions(playlist_id, youtube_id = null, replacement = null) {
+    update_playlist_suggestions(playlist_id, youtube_id = null, replacement = null, { update_current = true } = {}) {
       const matches = (track) =>
         track?.suggested_for_playlist_id === playlist_id &&
         (youtube_id === null || track.youtube_id === youtube_id);
@@ -1820,7 +1820,7 @@ export const usePlayerStore = defineStore("player", {
           ? this.queue.map((track) => matches(track) ? replacement : track)
           : this.queue.filter((track) => !matches(track));
       }
-      const updates_current = replacement && matches(this.current_music);
+      const updates_current = update_current && replacement && matches(this.current_music);
       if (updates_current) this.current_music = replacement;
       if (updates_queue || updates_current) this.syncState();
     },

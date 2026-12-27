@@ -35,7 +35,7 @@ async function withRadioFlow(run) {
       }, vue(),
     ],
     resolve: { alias: { '@': path.resolve('src') } },
-    server: { middlewareMode: true, hmr: false }, appType: 'custom',
+    server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom',
     optimizeDeps: { noDiscovery: true, include: [] }, logLevel: 'error',
   });
   try {
@@ -54,6 +54,7 @@ function deferred() {
 function radioContext(RadioFlow, overrides = {}) {
   const context = {
     ...RadioFlow.data(),
+    radioStore: { async refreshPlaylistSimilar() {} },
     close_search() {}, close_playlist_filter() {}, setViewedPlaylistId() {},
     checkOfflineAvailability: async () => {},
     ...overrides,

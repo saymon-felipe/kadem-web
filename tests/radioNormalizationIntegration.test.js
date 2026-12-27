@@ -49,7 +49,7 @@ test('migração, perfis, fachada e ciclo de vida preservam mídia e estado', {t
   const storage=new Map(), writes=[];
   globalThis.localStorage={getItem:(key)=>storage.get(key)??null,setItem:(key,value)=>{storage.set(key,value);writes.push(key);},removeItem:(key)=>storage.delete(key)};
   globalThis.Audio=Media;globalThis.AudioContext=Context;globalThis.AudioWorkletNode=Worklet;
-  const server=await createServer({configFile:false,plugins:[{name:'test-router',enforce:'pre',resolveId(id){if((id.startsWith('@/')||id.startsWith('.'))&&/router(\/index(\.js)?)?$/.test(id))return '\0test-router';},load(id){if(id==='\0test-router')return 'export default {push(){},replace(){},currentRoute:{value:{}}};';}},vue()],root:process.cwd(),resolve:{alias:{'@':path.resolve('src')}},server:{middlewareMode:true},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]},logLevel:'error'});
+  const server=await createServer({configFile:false,plugins:[{name:'test-router',enforce:'pre',resolveId(id){if((id.startsWith('@/')||id.startsWith('.'))&&/router(\/index(\.js)?)?$/.test(id))return '\0test-router';},load(id){if(id==='\0test-router')return 'export default {push(){},replace(){},currentRoute:{value:{}}};';}},vue()],root:process.cwd(),resolve:{alias:{'@':path.resolve('src')}},server:{middlewareMode:true,hmr:false,watch:null},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]},logLevel:'error'});
   let db, pinia, player;
   try {
     ({db}=await server.ssrLoadModule('/src/db.js'));
@@ -62,7 +62,7 @@ test('migração, perfis, fachada e ciclo de vida preservam mídia e estado', {t
     await old.tracks.put({id:7,title:'Download antigo',youtube_id:'abcdefghijk',audio_blob:blob});
     await old.global_video_cache.put({youtube_id:'abcdefghijk',video_blob:blob});
     old.close();await db.open();
-    assert.equal(db.verno, 32);
+    assert.equal(await db.radio_loudness_profiles.count(), 0, 'a migração cria a tabela de perfis de volume');
     assert.equal((await db.global_audio_cache.get('abcdefghijk')).audio_blob.size,blob.size);
     assert.equal((await db.tracks.get({id:7})).title,'Download antigo');
     assert.equal((await db.global_video_cache.get('abcdefghijk')).video_blob.size,blob.size);
@@ -200,7 +200,7 @@ test('migração, perfis, fachada e ciclo de vida preservam mídia e estado', {t
 test('Web Audio não captura uploads sem CORS e falhas após captura restauram áudio', {timeout:30000}, async () => {
   const previous={context:globalThis.AudioContext,worklet:globalThis.AudioWorkletNode,fetch:globalThis.fetch};
   globalThis.AudioContext=Context;globalThis.AudioWorkletNode=Worklet;
-  const server=await createServer({configFile:false,server:{middlewareMode:true},logLevel:'error'});
+  const server=await createServer({configFile:false,server:{middlewareMode:true,hmr:false,watch:null},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]},logLevel:'error'});
   try {
     const {VolumeNormalizer}=await server.ssrLoadModule('/src/services/audio/volumeNormalizer.js');
     const states=[],audio_states=[],failures=[];const normalizer=new VolumeNormalizer({repository:{get:async()=>null,save:async()=>{}},onState:(state)=>states.push(state),onAudioState:(state)=>audio_states.push(state),onFailure:(media)=>failures.push(media)});

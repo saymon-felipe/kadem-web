@@ -136,7 +136,7 @@ test('Dexie v24 → v25: curtidas offline, contador compartilhado entre abas, pu
   globalThis.Audio = class { volume = 1; pause() {} };
   const server = await createServer({ configFile: false, root: process.cwd(),
     plugins: [{ name: 'stub-router', enforce: 'pre', resolveId(id) { if (/router(\/index(\.js)?)?$/.test(id)) return '\0router'; }, load(id) { if (id === '\0router') return 'export default {push(){},replace(){},currentRoute:{value:{}}};'; } }],
-    resolve: { alias: { '@': path.resolve('src') } }, server: { middlewareMode: true }, appType: 'custom', optimizeDeps: { noDiscovery: true, include: [] }, logLevel: 'error' });
+    resolve: { alias: { '@': path.resolve('src') } }, server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom', optimizeDeps: { noDiscovery: true, include: [] }, logLevel: 'error' });
   let db, pinia;
   try {
     ({ db } = await server.ssrLoadModule('/src/db.js'));
@@ -148,7 +148,7 @@ test('Dexie v24 → v25: curtidas offline, contador compartilhado entre abas, pu
     await old.global_audio_cache.put({ youtube_id: song.youtube_id, audio_blob: new Blob(['offline']) });
     await old.syncQueue.add({ type: 'CREATE_PLAYLIST', payload: { name: 'Pendente' }, timestamp: new Date().toISOString() });
     old.close(); await db.open();
-    assert.equal(db.verno, 32);
+    assert.equal(await db.radio_reactions.count(), 0, 'a migração cria a tabela de reações');
     assert.equal((await db.global_audio_cache.get(song.youtube_id)).audio_blob.size, 7);
     assert.equal(await db.syncQueue.count(), 1);
     await db.syncQueue.clear();

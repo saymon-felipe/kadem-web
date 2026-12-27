@@ -283,6 +283,56 @@ export const useRadioStore = defineStore("radio", {
       }
     },
 
+    async replacePlaylistSimilar(playlist, tracks, youtube_id) {
+      const playlist_id = playlist.local_id;
+      const isCurrent = captureSyncSession();
+      const previous = this.playlistSimilar(playlist_id);
+      if (!previous?.enabled || !previous.tracks.some(track => track.youtube_id === youtube_id)) return false;
+
+      let replacement;
+      if (playlist.id) {
+        if (previous.pending_dismissed?.length || typeof previous.pending_enabled === "boolean") {
+          await this.refreshPlaylistSimilar(playlist, tracks);
+          if (!isCurrent()) return false;
+        }
+        const { data } = await api.put(`/radio/playlists/${playlist.id}/similar`, { replace: youtube_id });
+        if (!isCurrent()) return false;
+        if (!Array.isArray(data?.tracks)) throw new Error("Resposta inválida de músicas semelhantes.");
+        const pending = this.playlistSimilar(playlist_id)?.pending_dismissed || [];
+        const preference = this.applyRemotePlaylistSimilar(playlist, {
+          enabled: data.enabled,
+          tracks: data.tracks.filter(track => !pending.includes(track.youtube_id)),
+        });
+        if (pending.length) this.savePlaylistSimilar(playlist_id, { ...preference, pending_dismissed: pending });
+        replacement = preference.tracks.find(track => track.youtube_id === data.replaced_with);
+        if (!replacement && !preference.tracks.some(track => track.youtube_id === youtube_id)) {
+          usePlayerStore().update_playlist_suggestions(playlist_id, youtube_id);
+        }
+      } else {
+        const candidates = await useDiscoveryStore().fetchRadioUpNext(youtube_id, { limit: 10 });
+        if (!isCurrent()) return false;
+        const current = this.playlistSimilar(playlist_id);
+        if (!current?.enabled || !current.tracks.some(track => track.youtube_id === youtube_id)) return false;
+        const seen = new Set([...tracks, ...current.tracks].map(track => track.youtube_id));
+        const candidate = candidates.find(track => track?.youtube_id && !seen.has(track.youtube_id));
+        if (!candidate) return false;
+        const preference = this.applyRemotePlaylistSimilar(playlist, {
+          enabled: true,
+          tracks: current.tracks.map(track => track.youtube_id === youtube_id ? candidate : track),
+        });
+        replacement = preference.tracks.find(track => track.youtube_id === candidate.youtube_id);
+      }
+
+      if (!replacement) return false;
+      const player = usePlayerStore();
+      const already_in_player = [player.current_music, ...player.queue]
+        .some(track => track?.youtube_id === replacement.youtube_id);
+      player.update_playlist_suggestions(playlist_id, youtube_id, already_in_player ? null : replacement, {
+        update_current: false,
+      });
+      return true;
+    },
+
     async setPlaylistSimilarEnabled(playlist, tracks, enabled, { update_queue = true } = {}) {
       const playlist_id = playlist.local_id;
       const previous = this.playlistSimilar(playlist_id);

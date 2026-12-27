@@ -1,6 +1,10 @@
 <template>
   <div class="tracks-table-container"
-    :class="{ 'is-mobile-track-list': is_mobile, 'is-search-mode': mode === 'search' }">
+    :class="{
+      'is-mobile-track-list': is_mobile,
+      'is-search-mode': mode === 'search',
+      'has-suggestion-actions': has_suggestion_actions,
+    }">
     <div class="tracks-table">
       <div v-show="visible_tracks.length > 0" class="track-row header">
         <template v-if="mode === 'playlist'">
@@ -125,6 +129,7 @@
                   class="btn-circle add"
                   title="Adicionar definitivamente à playlist"
                   aria-label="Adicionar à playlist"
+                  :disabled="replacing_suggestion_id === track.youtube_id"
                   @click.stop="$emit('accept-suggestion', track)"
                 >
                   <font-awesome-icon icon="circle-plus" />
@@ -132,24 +137,18 @@
                 <button
                   type="button"
                   class="btn-circle options"
-                  title="Opções da sugestão"
-                  aria-label="Opções da sugestão"
-                  @click.stop="open_menu($event, track)"
+                  title="Trocar sugestão"
+                  aria-label="Trocar sugestão"
+                  :disabled="replacing_suggestion_id !== null"
+                  @click.stop="$emit('replace-suggestion', track)"
                 >
-                  <font-awesome-icon icon="ellipsis-vertical" />
-                </button>
-                <button
-                  type="button"
-                  class="btn-circle options"
-                  title="Dispensar sugestão"
-                  aria-label="Dispensar sugestão"
-                  @click.stop="$emit('dismiss-suggestion', track)"
-                >
-                  <font-awesome-icon icon="xmark" />
+                  <font-awesome-icon icon="arrows-rotate" :spin="replacing_suggestion_id === track.youtube_id" />
                 </button>
               </template>
-              <button v-else-if="mode === 'playlist'" class="btn-circle options" @click.stop="open_menu($event, track)"
-                :disabled="is_track_unavailable(track)">
+              <button v-if="mode === 'playlist'" type="button" class="btn-circle options"
+                :title="track.is_suggested ? 'Opções da sugestão' : null"
+                :aria-label="track.is_suggested ? 'Opções da sugestão' : 'Opções da música'"
+                @click.stop="open_menu($event, track)" :disabled="!track.is_suggested && is_track_unavailable(track)">
                 <font-awesome-icon icon="ellipsis-vertical" />
               </button>
               <button v-else @click.stop="$emit('request-add', track, $event)" class="btn-circle add"
@@ -263,6 +262,10 @@ export default {
       type: String,
       default: "",
     },
+    replacing_suggestion_id: {
+      type: String,
+      default: null,
+    },
     current_music_id: {
       type: String,
       default: null,
@@ -287,7 +290,7 @@ export default {
 
   emits: [
     "play-track", "delete-track", "request-add", "add-to-queue", "add-to-playlist", "load-more",
-    "clear-filter", "accept-suggestion", "dismiss-suggestion", "download-suggestion",
+    "clear-filter", "accept-suggestion", "replace-suggestion", "download-suggestion",
   ],
 
   setup() {
@@ -328,6 +331,9 @@ export default {
     visible_tracks() {
       if (this.mode !== "playlist") return this.tracks;
       return get_visible_playlist_tracks(this.tracks, this.filter_query, this.sort_key, this.sort_direction);
+    },
+    has_suggestion_actions() {
+      return this.mode === "playlist" && this.tracks.some((track) => track.is_suggested);
     },
 
     is_offline_mode() {
@@ -771,10 +777,15 @@ export default {
 
 <style scoped>
 .tracks-table-container {
+  --track-actions-width: 40px;
   min-height: 200px;
   display: flex;
   flex-direction: column;
   flex-grow: 1;
+}
+
+.tracks-table-container.has-suggestion-actions {
+  --track-actions-width: 109px;
 }
 
 .track-ghost {
@@ -938,7 +949,7 @@ export default {
 
 .track-row {
   display: grid;
-  grid-template-columns: 40px 4fr 2fr 1fr var(--track-actions-width, 40px);
+  grid-template-columns: 40px minmax(0, 4fr) minmax(0, 2fr) minmax(0, 1fr) var(--track-actions-width);
   gap: var(--space-3);
   align-items: center;
   padding: var(--space-3);
@@ -1015,7 +1026,6 @@ export default {
 }
 
 .track-row.is-suggested-track {
-  --track-actions-width: 109px;
   background: color-mix(in srgb, var(--ai-accent, var(--blue)) 7%, transparent);
   box-shadow: inset 2px 0 0 var(--ai-accent, var(--blue));
 }
@@ -1314,7 +1324,7 @@ export default {
 }
 
 .is-mobile-track-list .track-row {
-  grid-template-columns: 30px minmax(0, 1fr) var(--track-actions-width, 40px);
+  grid-template-columns: 30px minmax(0, 1fr) var(--track-actions-width);
 }
 
 .is-mobile-track-list .col-channel,
@@ -1338,7 +1348,7 @@ export default {
   }
 
   .track-row {
-    grid-template-columns: 30px minmax(0, 1fr) var(--track-actions-width, 40px);
+    grid-template-columns: 30px minmax(0, 1fr) var(--track-actions-width);
   }
 
   .col-channel,

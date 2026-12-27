@@ -173,6 +173,32 @@ test('semelhantes ficam por playlist e entram na fila ativa sem reiniciar a mús
   assert.deepEqual(ids(player.queue), ['nova-2', 'manual', 'proxima', 'nova-1', 'terceira', 'quarta']);
 }));
 
+test('troca uma sugestão sincronizada na fila e deixa a faixa atual tocar', () => withModules(async ({ server, api }) => {
+  const { usePlayerStore } = await server.ssrLoadModule('/src/stores/player.js');
+  const { useRadioStore } = await server.ssrLoadModule('/src/stores/radio.js');
+  const player = usePlayerStore();
+  const radio = useRadioStore();
+  const playlist = { id: 3, local_id: 7 };
+  const track = youtube_id => ({ youtube_id });
+  const tracks = [track('salva')];
+  const preference = radio.applyRemotePlaylistSimilar(playlist, {
+    enabled: true, tracks: [track('anterior'), track('outra')],
+  });
+  player.syncState = () => {};
+  player.current_music = preference.tracks[0];
+  player.queue = [tracks[0], ...preference.tracks];
+
+  api.put = async (url, body) => {
+    assert.equal(url, '/radio/playlists/3/similar');
+    assert.deepEqual(body, { replace: 'anterior' });
+    return { data: { enabled: true, tracks: [track('substituta'), track('outra')], replaced_with: 'substituta' } };
+  };
+  assert.equal(await radio.replacePlaylistSimilar(playlist, tracks, 'anterior'), true);
+  assert.deepEqual(radio.playlistSimilar(7).tracks.map(item => item.youtube_id), ['substituta', 'outra']);
+  assert.deepEqual(player.queue.map(item => item.youtube_id), ['salva', 'substituta', 'outra']);
+  assert.equal(player.current_music.youtube_id, 'anterior');
+}));
+
 test('preferências do servidor que chegam depois de um play desta aba não trocam faixa, fila nem app ativo', () => withModules(async ({ server, api }) => {
   const { usePlayerStore } = await server.ssrLoadModule('/src/stores/player.js');
   const player = usePlayerStore();

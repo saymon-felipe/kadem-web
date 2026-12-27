@@ -199,6 +199,7 @@
                     :playlist_id="selected_playlist.local_id"
                     :tracks="displayed_playlist_tracks"
                     :filter_query="playlist_filter_query"
+                    :replacing_suggestion_id="replacing_suggestion_id"
                     :current_music_id="current_music?.youtube_id"
                     :is_mobile="is_phone"
                     @play-track="play_specific_track"
@@ -206,7 +207,7 @@
                     @add-to-queue="handle_manual_add_queue"
                     @add-to-playlist="handle_add_to_another_playlist"
                     @accept-suggestion="handle_accept_suggested_track"
-                    @dismiss-suggestion="handle_dismiss_suggested_track"
+                    @replace-suggestion="handle_replace_suggested_track"
                     @download-suggestion="handle_download_suggested_track"
                     @clear-filter="playlist_filter_query = ''"
                   />
@@ -559,6 +560,10 @@ export default {
     },
     similar_tracks_loading() {
       return !!this.loading_similar_playlists[this.selected_playlist?.local_id];
+    },
+    replacing_suggestion_id() {
+      const loading = this.loading_similar_playlists[this.selected_playlist?.local_id];
+      return typeof loading === "string" ? loading : null;
     },
     displayed_playlist_tracks() {
       return this.radioStore.playlistWithSimilar(this.selected_playlist?.local_id, this.tracks);
@@ -1106,7 +1111,7 @@ export default {
       if (!playlist || !track?.youtube_id || track.suggested_for_playlist_id !== playlist.local_id) return null;
       const playlist_id = playlist.local_id;
       const key = JSON.stringify([playlist_id, track.youtube_id]);
-      if (this.saving_suggestions[key]) return null;
+      if (this.saving_suggestions[key] || this.replacing_suggestion_id === track.youtube_id) return null;
 
       this.saving_suggestions[key] = true;
       const isCurrent = captureSyncSession();
@@ -1155,8 +1160,27 @@ export default {
       if (savedTrack) await this.downloadTrack(savedTrack, options);
     },
 
-    handle_dismiss_suggested_track(track) {
-      this.remove_playlist_suggestion(track);
+    async handle_replace_suggested_track(track) {
+      const playlist = this.selected_playlist;
+      if (!playlist || track.suggested_for_playlist_id !== playlist.local_id || this.similar_tracks_loading) return;
+      const { local_id: playlist_id } = playlist;
+      if (this.saving_suggestions[JSON.stringify([playlist_id, track.youtube_id])]) return;
+      const notify = (message, type) => useAppStore().showToast?.({ message, type });
+      if (!this.connection.connected) {
+        notify("Conecte-se à internet para trocar a sugestão.", "info");
+        return;
+      }
+
+      const isCurrent = captureSyncSession();
+      this.loading_similar_playlists[playlist_id] = track.youtube_id;
+      try {
+        const replaced = await this.radioStore.replacePlaylistSimilar(playlist, this.tracks, track.youtube_id);
+        if (isCurrent() && !replaced) notify("Nenhuma outra sugestão disponível agora.", "info");
+      } catch {
+        if (isCurrent()) notify("Não foi possível trocar a sugestão.", "error");
+      } finally {
+        delete this.loading_similar_playlists[playlist_id];
+      }
     },
 
     remove_playlist_suggestion(track, replacement = null) {
